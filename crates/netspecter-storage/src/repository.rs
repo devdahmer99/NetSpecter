@@ -364,9 +364,11 @@ impl StorageEngine {
 
     /// Counts recorded inventory change events (useful for diagnostics and tests).
     pub fn count_network_events(&self) -> Result<u64> {
-        self.conn
+        let count: i64 = self
+            .conn
             .query_row("SELECT COUNT(*) FROM network_events", [], |row| row.get(0))
-            .map_err(|e| NetSpecterError::Storage(e.to_string()))
+            .map_err(|e| NetSpecterError::Storage(e.to_string()))?;
+        Ok(u64::try_from(count).unwrap_or(0))
     }
 
     /// Persists a [`PortScanResult`] (and its optional [`ServiceFingerprint`]), ensuring

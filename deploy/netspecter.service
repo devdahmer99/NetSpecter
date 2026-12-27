@@ -1,0 +1,20 @@
+[Unit]
+Description=NetSpecter Web Dashboard & REST API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=netspecter
+Group=netspecter
+Environment=NETSPECTER_API_TOKEN=change-me-strong-token
+ExecStart=/usr/local/bin/netspecter --no-banner --db /var/lib/netspecter/netspecter.db web --bind 127.0.0.1:8080
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/netspecter
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

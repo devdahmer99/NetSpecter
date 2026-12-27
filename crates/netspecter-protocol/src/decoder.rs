@@ -506,4 +506,46 @@ mod tests {
         };
         assert!(filter.matches(&decoded));
     }
+
+    #[test]
+    fn fuzz_stress_test_all_link_types_never_panics() {
+        let now = Utc::now();
+        let link_types = [
+            LinkLayerType::Ethernet,
+            LinkLayerType::LinuxSll,
+            LinkLayerType::RawIp,
+            LinkLayerType::Wifi80211,
+            LinkLayerType::Other(999),
+        ];
+
+        // Deterministic xorshift64 PRNG so CI is 100% reproducible.
+        let mut seed: u64 = 0x5EED_CAFE_1234_5678;
+        let mut next_u8 = || -> u8 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed & 0xff) as u8
+        };
+
+        for iter in 0..500u64 {
+            let len = (iter as usize * 7) % 256;
+            let mut buf = vec![0u8; len];
+            for b in &mut buf {
+                *b = next_u8();
+            }
+            // Inject valid EtherTypes / IP versions periodically to exercise deep L3/L4/L7 paths
+            if len >= 14 && iter % 3 == 0 {
+                buf[12] = 0x08;
+                buf[13] = if iter % 2 == 0 { 0x00 } else { 0x06 };
+            }
+            if len >= 34 && iter % 3 == 0 {
+                buf[14] = 0x45;
+                buf[23] = if iter % 2 == 0 { 6 } else { 17 };
+            }
+
+            let lt = link_types[(iter as usize) % link_types.len()];
+            let decoded = decode_packet(iter + 1, now, &buf, len, lt);
+            assert_eq!(decoded.captured_length, len);
+        }
+    }
 }

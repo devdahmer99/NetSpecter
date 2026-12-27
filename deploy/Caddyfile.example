@@ -1,0 +1,11 @@
+# Example Caddy reverse proxy providing automatic Let's Encrypt HTTPS for NetSpecter Web UI on a VPS.
+# Keep NetSpecter bound to localhost (`netspecter web --bind 127.0.0.1:8080 --api-token "$NETSPECTER_API_TOKEN"`).
+
+netspecter.example.com {
+    reverse_proxy 127.0.0.1:8080
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+    }
+}

@@ -286,8 +286,32 @@ async function refreshAll() {
   }
 }
 
+function connectWebSocket() {
+  try {
+    const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    const tok = document.getElementById('tokenInput').value.trim();
+    const qs = tok ? '?token=' + encodeURIComponent(tok) : '';
+    const ws = new WebSocket(proto + location.host + '/ws/live' + qs);
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        cache.overview = msg.overview;
+        cache.assets = msg.assets || [];
+        cache.services = msg.services || [];
+        cache.connections = msg.connections || [];
+        cache.topology = msg.topology;
+        cache.alerts = msg.alerts || [];
+        document.getElementById('statusLine').textContent = 'WebSocket Live | v' + msg.overview.version + ' | ' + new Date().toLocaleTimeString();
+        renderActive();
+      } catch (_) {}
+    };
+    ws.onclose = () => { setTimeout(connectWebSocket, 5000); };
+  } catch (_) {}
+}
+
 refreshAll();
-setInterval(refreshAll, 5000);
+connectWebSocket();
+setInterval(refreshAll, 10000);
 </script>
 </body>
 </html>

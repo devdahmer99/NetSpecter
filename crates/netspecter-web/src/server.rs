@@ -1,10 +1,13 @@
 //! Axum REST API handlers, optional Bearer token auth, and embedded Web Dashboard server.
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
-use axum::extract::State;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Json};
 use axum::routing::get;
@@ -46,6 +49,7 @@ pub fn build_router(config: &WebServerConfig, oui_db: OuiDatabase) -> Router {
 
     Router::new()
         .route("/", get(serve_dashboard))
+        .route("/ws/live", get(ws_live_handler))
         .route("/api/overview", get(api_overview))
         .route("/api/assets", get(api_assets))
         .route("/api/services", get(api_services))
@@ -100,6 +104,99 @@ fn check_auth(headers: &HeaderMap, state: &AppState) -> std::result::Result<(), 
 
 async fn serve_dashboard() -> Html<&'static str> {
     Html(DASHBOARD_HTML)
+}
+
+async fn ws_live_handler(
+    ws: WebSocketUpgrade,
+    headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
+    State(state): State<AppState>,
+) -> std::result::Result<impl IntoResponse, StatusCode> {
+    if let Some(expected) = &state.api_token {
+        let header_ok = headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.strip_prefix("Bearer "))
+            == Some(expected.as_str());
+        let query_ok = params.get("token").map(String::as_str) == Some(expected.as_str());
+        if !header_ok && !query_ok {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+    }
+    Ok(ws.on_upgrade(move |socket| stream_live_telemetry(socket, state)))
+}
+
+async fn stream_live_telemetry(mut socket: WebSocket, state: AppState) {
+    let mut interval = tokio::time::interval(Duration::from_secs(2));
+    loop {
+        interval.tick().await;
+        let payload = build_live_snapshot(&state);
+        if socket.send(Message::Text(payload.into())).await.is_err() {
+            break;
+        }
+    }
+}
+
+fn build_live_snapshot(state: &AppState) -> String {
+    let storage = StorageEngine::open(&state.db_path).ok();
+    let interfaces = discover_interfaces(&state.oui_db).unwrap_or_default();
+    let connections = read_active_connections().unwrap_or_default();
+    let counters = read_interface_counters().unwrap_or_default();
+    let assets = storage
+        .as_ref()
+        .and_then(|s| s.list_assets(None, false).ok())
+        .unwrap_or_default();
+    let services: Vec<_> = storage
+        .as_ref()
+        .and_then(|s| s.list_all_services().ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(ip, svc)| json!({ "ip_address": ip, "service": svc }))
+        .collect();
+    let alerts = storage
+        .as_ref()
+        .and_then(|s| s.list_alerts(None).ok())
+        .unwrap_or_default();
+    let topology = storage
+        .as_ref()
+        .and_then(|s| s.load_topology_graph().ok())
+        .unwrap_or_default();
+    let dot = export_dot(&topology);
+
+    let active_hosts = assets
+        .iter()
+        .filter(|a| a.status == AssetStatus::Active)
+        .count();
+    let high_alerts = alerts
+        .iter()
+        .filter(|a| matches!(a.severity, AlertSeverity::High | AlertSeverity::Critical))
+        .count();
+
+    json!({
+        "overview": {
+            "timestamp": chrono::Utc::now(),
+            "version": env!("CARGO_PKG_VERSION"),
+            "kpis": {
+                "interfaces": interfaces.len(),
+                "hosts_total": assets.len(),
+                "hosts_active": active_hosts,
+                "services": services.len(),
+                "topology_nodes": topology.nodes.len(),
+                "topology_edges": topology.edges.len(),
+                "active_sockets": connections.len(),
+                "alerts_total": alerts.len(),
+                "alerts_high_plus": high_alerts
+            },
+            "interfaces": interfaces,
+            "counters": counters
+        },
+        "assets": assets,
+        "services": services,
+        "connections": connections,
+        "topology": { "graph": topology, "dot": dot },
+        "alerts": alerts
+    })
+    .to_string()
 }
 
 async fn api_overview(
