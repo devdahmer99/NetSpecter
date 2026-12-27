@@ -1,0 +1,15 @@
+[package]
+name = "netspecter-report"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Multi-format reporting engine (JSON, CSV, Markdown, HTML, DOT) for NetSpecter"
+
+[dependencies]
+chrono.workspace = true
+netspecter-core = { path = "../netspecter-core" }
+netspecter-detect = { path = "../netspecter-detect" }
+netspecter-topology = { path = "../netspecter-topology" }
+serde.workspace = true
+serde_json.workspace = true

@@ -728,6 +728,43 @@ pub fn render_wifi_channels(
     Ok(())
 }
 
+/// Prints anomaly alerts as a formatted table or JSON.
+pub fn render_alerts(
+    alerts: &[netspecter_detect::SecurityAlert],
+    format: OutputFormat,
+) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(&alerts);
+    }
+
+    let mut table = new_table();
+    table.set_header([
+        "Severity",
+        "Rule",
+        "Source",
+        "Destination",
+        "Conf.",
+        "Description",
+        "Investigation",
+    ]);
+
+    for al in alerts {
+        table.add_row([
+            al.severity.to_string(),
+            al.rule_id.clone(),
+            al.source.clone().unwrap_or_else(|| "-".to_string()),
+            al.destination.clone().unwrap_or_else(|| "-".to_string()),
+            format!("{:.2}", al.confidence),
+            al.description.clone(),
+            al.recommended_investigation.clone(),
+        ]);
+    }
+
+    println!("{table}");
+    println!("Alerts: {}", alerts.len());
+    Ok(())
+}
+
 fn new_table() -> Table {
     let mut table = Table::new();
     table

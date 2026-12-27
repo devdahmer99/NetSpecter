@@ -9,6 +9,7 @@ use netspecter_capture::{
     PcapFileProvider,
 };
 use netspecter_core::{AssetStatus, AuditEvent, CidrBlock, NetSpecterConfig, OuiDatabase};
+use netspecter_detect::DetectionEngine;
 use netspecter_discovery::{
     discover_interfaces, discover_local_networks, discover_neighbors, discover_routes,
     discover_subnet,
@@ -17,6 +18,7 @@ use netspecter_flow::{
     compute_bandwidth_rates, read_active_connections, read_interface_counters, FlowEngine,
 };
 use netspecter_protocol::PacketFilter;
+use netspecter_report::{render_report, NetSpecterReport, ReportedService};
 use netspecter_scanner::{parse_port_spec, ScanOptions, ScannerEngine};
 use netspecter_storage::{AssetUpsertOutcome, StorageEngine};
 use netspecter_topology::{export_dot, export_json, TopologyBuilder};
@@ -411,6 +413,77 @@ pub async fn run(cli: Cli) -> Result<()> {
                     }
                 }
             }
+        }
+        Commands::Alerts(alert_args) => {
+            let storage = StorageEngine::open(&config.storage.database_path)?;
+            if alert_args.evaluate || alert_args.pcap.is_some() {
+                let engine = DetectionEngine::default();
+                let assets = storage.list_assets(None, false)?;
+                let services = storage.list_all_services()?;
+                let mut generated = engine.evaluate_assets(&assets);
+                generated.extend(engine.evaluate_services(&services));
+
+                if let Some(ref pcap_path) = alert_args.pcap {
+                    let provider = PcapFileProvider::open(pcap_path, None)?;
+                    let mut flow_engine = FlowEngine::default();
+                    let mut decoded_packets = Vec::new();
+                    run_capture_pipeline(provider, true, None, None, 512, |pkt| {
+                        flow_engine.ingest(&pkt);
+                        decoded_packets.push(pkt);
+                        Ok(())
+                    })
+                    .await?;
+                    generated.extend(engine.evaluate_flows(&flow_engine.flows()));
+                    generated.extend(engine.evaluate_packets(&decoded_packets));
+                }
+
+                for alert in &generated {
+                    storage.insert_alert(alert)?;
+                }
+                storage.record_audit_event(&AuditEvent::new(
+                    "alerts.evaluate",
+                    "inventory",
+                    "ok",
+                    Some(format!("generated={}", generated.len())),
+                ))?;
+            }
+
+            let min_sev = alert_args.min_severity.map(Into::into);
+            let alerts = storage.list_alerts(min_sev)?;
+            output::render_alerts(&alerts, cli.format)
+        }
+        Commands::Report(report_args) => {
+            let storage = StorageEngine::open(&config.storage.database_path)?;
+            let interfaces = discover_interfaces(&oui_db)?;
+            let assets = storage.list_assets(None, false)?;
+            let services: Vec<ReportedService> = storage
+                .list_all_services()?
+                .into_iter()
+                .map(|(ip_address, service)| ReportedService {
+                    ip_address,
+                    service,
+                })
+                .collect();
+            let topology = storage.load_topology_graph()?;
+            let alerts = storage.list_alerts(None)?;
+
+            let report = NetSpecterReport::build(
+                report_args.title,
+                interfaces,
+                assets,
+                services,
+                topology,
+                alerts,
+            );
+            let rendered = render_report(&report, report_args.report_format.into())?;
+
+            if let Some(out_path) = report_args.output {
+                std::fs::write(&out_path, &rendered)?;
+                println!("Wrote report to {}", out_path.display());
+            } else {
+                print!("{rendered}");
+            }
+            Ok(())
         }
         Commands::Scan(scan_args) => {
             let storage = StorageEngine::open(&config.storage.database_path)?;

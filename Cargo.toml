@@ -9,6 +9,8 @@ members = [
     "crates/netspecter-flow",
     "crates/netspecter-topology",
     "crates/netspecter-wifi",
+    "crates/netspecter-detect",
+    "crates/netspecter-report",
     "crates/netspecter-storage",
     "crates/netspecter-cli",
 ]

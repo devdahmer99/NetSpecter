@@ -1,0 +1,15 @@
+[package]
+name = "netspecter-detect"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Configurable network anomaly detection rules and alert engine for NetSpecter"
+
+[dependencies]
+chrono.workspace = true
+netspecter-core = { path = "../netspecter-core" }
+netspecter-flow = { path = "../netspecter-flow" }
+netspecter-protocol = { path = "../netspecter-protocol" }
+serde.workspace = true
+uuid.workspace = true

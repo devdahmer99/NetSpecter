@@ -85,6 +85,12 @@ pub enum Commands {
     /// Linux Wi-Fi intelligence, channel congestion analysis, and access point inventory.
     Wifi(WifiArgs),
 
+    /// Evaluate detection rules and view anomaly alerts.
+    Alerts(AlertsArgs),
+
+    /// Generate and export intelligence reports (JSON, CSV, Markdown, HTML, DOT).
+    Report(ReportArgs),
+
     /// Inspect CIDR subnet math (network, netmask, broadcast, host bounds, scope status).
     Cidr {
         /// CIDR block in `<ip>/<prefix>` notation (e.g., `192.168.1.0/24` or `fd00::/64`).
@@ -93,6 +99,78 @@ pub enum Commands {
 
     /// Configuration utilities.
     Config(ConfigArgs),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum AlertSeverityArg {
+    Informational,
+    Low,
+    Medium,
+    High,
+    Critical,
+}
+
+impl From<AlertSeverityArg> for netspecter_detect::AlertSeverity {
+    fn from(v: AlertSeverityArg) -> Self {
+        match v {
+            AlertSeverityArg::Informational => Self::Informational,
+            AlertSeverityArg::Low => Self::Low,
+            AlertSeverityArg::Medium => Self::Medium,
+            AlertSeverityArg::High => Self::High,
+            AlertSeverityArg::Critical => Self::Critical,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ReportFormatArg {
+    Json,
+    Csv,
+    Markdown,
+    Html,
+    Dot,
+}
+
+impl From<ReportFormatArg> for netspecter_report::ReportExportFormat {
+    fn from(v: ReportFormatArg) -> Self {
+        match v {
+            ReportFormatArg::Json => Self::Json,
+            ReportFormatArg::Csv => Self::Csv,
+            ReportFormatArg::Markdown => Self::Markdown,
+            ReportFormatArg::Html => Self::Html,
+            ReportFormatArg::Dot => Self::Dot,
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct AlertsArgs {
+    /// Minimum severity to display (`informational`, `low`, `medium`, `high`, `critical`).
+    #[arg(long, value_enum)]
+    pub min_severity: Option<AlertSeverityArg>,
+
+    /// Run detection rules against current SQLite inventory (and optional `--pcap`) before listing.
+    #[arg(long)]
+    pub evaluate: bool,
+
+    /// Optional `.pcap`/`.pcapng` file to evaluate packet & flow detection rules against.
+    #[arg(long)]
+    pub pcap: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct ReportArgs {
+    /// Report title.
+    #[arg(long, default_value = "NetSpecter Network Intelligence Report")]
+    pub title: String,
+
+    /// Report export format (`json`, `csv`, `markdown`, `html`, `dot`).
+    #[arg(long = "report-format", value_enum, default_value_t = ReportFormatArg::Markdown)]
+    pub report_format: ReportFormatArg,
+
+    /// Optional destination file path (prints to stdout if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]

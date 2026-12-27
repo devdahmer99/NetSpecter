@@ -629,9 +629,11 @@ dependencies = [
  "comfy-table",
  "netspecter-capture",
  "netspecter-core",
+ "netspecter-detect",
  "netspecter-discovery",
  "netspecter-flow",
  "netspecter-protocol",
+ "netspecter-report",
  "netspecter-scanner",
  "netspecter-storage",
  "netspecter-topology",
@@ -652,6 +654,18 @@ dependencies = [
  "serde",
  "thiserror 2.0.24",
  "toml",
+ "uuid",
+]
+
+[[package]]
+name = "netspecter-detect"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "netspecter-core",
+ "netspecter-flow",
+ "netspecter-protocol",
+ "serde",
  "uuid",
 ]
 
@@ -689,6 +703,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "netspecter-report"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "netspecter-core",
+ "netspecter-detect",
+ "netspecter-topology",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "netspecter-scanner"
 version = "0.1.0"
 dependencies = [
@@ -706,6 +732,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "netspecter-core",
+ "netspecter-detect",
  "netspecter-flow",
  "netspecter-protocol",
  "netspecter-topology",

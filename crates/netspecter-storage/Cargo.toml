@@ -9,6 +9,7 @@ description = "SQLite persistence engine, migrations, and inventory storage for 
 [dependencies]
 chrono.workspace = true
 netspecter-core = { path = "../netspecter-core" }
+netspecter-detect = { path = "../netspecter-detect" }
 netspecter-flow = { path = "../netspecter-flow" }
 netspecter-protocol = { path = "../netspecter-protocol" }
 netspecter-topology = { path = "../netspecter-topology" }

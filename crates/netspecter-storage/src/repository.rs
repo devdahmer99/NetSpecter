@@ -823,6 +823,136 @@ impl StorageEngine {
         Ok(aps)
     }
 
+    /// Persists a [`netspecter_detect::SecurityAlert`] into the `alerts` table.
+    pub fn insert_alert(&self, alert: &netspecter_detect::SecurityAlert) -> Result<()> {
+        let sev_json = serde_json::to_string(&alert.severity)
+            .unwrap_or_else(|_| "\"informational\"".to_string());
+        self.conn
+            .execute(
+                r#"
+                INSERT INTO alerts (
+                    id, timestamp, severity, source, destination,
+                    description, evidence, rule_id, confidence, recommended_investigation
+                )
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                "#,
+                params![
+                    alert.id.to_string(),
+                    alert.timestamp.to_rfc3339(),
+                    sev_json,
+                    alert.source,
+                    alert.destination,
+                    alert.description,
+                    alert.evidence,
+                    alert.rule_id,
+                    alert.confidence,
+                    alert.recommended_investigation,
+                ],
+            )
+            .map_err(|e| NetSpecterError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Lists persisted [`netspecter_detect::SecurityAlert`] records ordered newest first.
+    pub fn list_alerts(
+        &self,
+        min_severity: Option<netspecter_detect::AlertSeverity>,
+    ) -> Result<Vec<netspecter_detect::SecurityAlert>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, timestamp, severity, source, destination, description, evidence, rule_id, confidence, recommended_investigation
+                 FROM alerts
+                 ORDER BY timestamp DESC",
+            )
+            .map_err(|e| NetSpecterError::Storage(e.to_string()))?;
+
+        let rows = stmt
+            .query_map([], |row| {
+                let id_str: String = row.get(0)?;
+                let ts_str: String = row.get(1)?;
+                let sev_str: String = row.get(2)?;
+                Ok(netspecter_detect::SecurityAlert {
+                    id: Uuid::parse_str(&id_str).unwrap_or_else(|_| Uuid::new_v4()),
+                    timestamp: DateTime::parse_from_rfc3339(&ts_str)
+                        .map(|d| d.with_timezone(&Utc))
+                        .unwrap_or_else(|_| Utc::now()),
+                    severity: serde_json::from_str(&sev_str)
+                        .unwrap_or(netspecter_detect::AlertSeverity::Informational),
+                    source: row.get(3)?,
+                    destination: row.get(4)?,
+                    description: row.get(5)?,
+                    evidence: row.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                    rule_id: row.get(7)?,
+                    confidence: row.get(8)?,
+                    recommended_investigation: row.get::<_, Option<String>>(9)?.unwrap_or_default(),
+                })
+            })
+            .map_err(|e| NetSpecterError::Storage(e.to_string()))?;
+
+        let mut alerts = Vec::new();
+        for row in rows {
+            let alert = row.map_err(|e| NetSpecterError::Storage(e.to_string()))?;
+            if let Some(min) = min_severity {
+                if alert.severity < min {
+                    continue;
+                }
+            }
+            alerts.push(alert);
+        }
+        Ok(alerts)
+    }
+
+    /// Lists all persisted services paired with their host IP address.
+    pub fn list_all_services(&self) -> Result<Vec<(IpAddr, ServiceFingerprint)>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                r#"
+                SELECT a.ip_address, s.port, s.protocol, s.service_name, s.product, s.version, s.banner, s.confidence_score
+                FROM services s
+                INNER JOIN assets a ON a.id = s.asset_id
+                ORDER BY a.ip_address ASC, s.port ASC
+                "#,
+            )
+            .map_err(|e| NetSpecterError::Storage(e.to_string()))?;
+
+        let rows = stmt
+            .query_map([], |row| {
+                let ip_str: String = row.get(0)?;
+                let port: i64 = row.get(1)?;
+                let proto_str: String = row.get(2)?;
+                let ip = ip_str
+                    .parse::<IpAddr>()
+                    .unwrap_or_else(|_| IpAddr::from([0, 0, 0, 0]));
+                let protocol = if proto_str.eq_ignore_ascii_case("udp") {
+                    TransportProtocol::Udp
+                } else {
+                    TransportProtocol::Tcp
+                };
+                Ok((
+                    ip,
+                    ServiceFingerprint {
+                        port: u16::try_from(port).unwrap_or(0),
+                        protocol,
+                        service_name: row.get(3)?,
+                        product: row.get(4)?,
+                        version: row.get(5)?,
+                        banner: row.get(6)?,
+                        tls: None,
+                        confidence_score: row.get(7)?,
+                    },
+                ))
+            })
+            .map_err(|e| NetSpecterError::Storage(e.to_string()))?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| NetSpecterError::Storage(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
     fn find_asset_by_ip(&self, ip: &str) -> Result<Option<NetworkAsset>> {
         self.conn
             .query_row(

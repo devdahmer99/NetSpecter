@@ -17,9 +17,11 @@ clap.workspace = true
 comfy-table.workspace = true
 netspecter-capture = { path = "../netspecter-capture" }
 netspecter-core = { path = "../netspecter-core" }
+netspecter-detect = { path = "../netspecter-detect" }
 netspecter-discovery = { path = "../netspecter-discovery" }
 netspecter-flow = { path = "../netspecter-flow" }
 netspecter-protocol = { path = "../netspecter-protocol" }
+netspecter-report = { path = "../netspecter-report" }
 netspecter-scanner = { path = "../netspecter-scanner" }
 netspecter-storage = { path = "../netspecter-storage" }
 netspecter-topology = { path = "../netspecter-topology" }
