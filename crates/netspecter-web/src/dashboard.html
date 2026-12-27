@@ -131,6 +131,7 @@
   <button onclick="selectTab('connections', this)">Connections</button>
   <button onclick="selectTab('topology', this)">Topology</button>
   <button onclick="selectTab('alerts', this)">Alerts</button>
+  <button onclick="selectTab('mitre', this)">MITRE ATT&amp;CK</button>
   <button onclick="selectTab('wifi', this)">Wi-Fi</button>
   <button onclick="selectTab('audit', this)">Audit Log</button>
 </nav>
@@ -158,13 +159,24 @@
   </section>
 
   <section id="view-topology" class="hidden">
-    <h3>Network Topology Graph (Graphviz DOT)</h3>
-    <pre id="topoDot"></pre>
+    <h3>Interactive Network Topology Map</h3>
+    <div class="card" style="margin-bottom:1rem; padding:0.75rem;">
+      <svg id="topoSvg" viewBox="0 0 960 440" width="100%" height="440" style="background:#080d1a; border-radius:8px;"></svg>
+    </div>
+    <details>
+      <summary style="cursor:pointer; color:var(--accent); margin-bottom:0.5rem;">Raw Graphviz DOT Export</summary>
+      <pre id="topoDot"></pre>
+    </details>
   </section>
 
   <section id="view-alerts" class="hidden">
     <h3>Anomaly &amp; Drift Alerts</h3>
     <table id="alertsTable"><thead><tr><th>Severity</th><th>Rule</th><th>Source</th><th>Destination</th><th>Description</th><th>Investigation</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section id="view-mitre" class="hidden">
+    <h3>MITRE ATT&amp;CK&reg; Observed Coverage</h3>
+    <table id="mitreTable"><thead><tr><th>Technique</th><th>Name</th><th>Tactic</th><th>Highest Severity</th><th>Alerts</th><th>Rules</th></tr></thead><tbody></tbody></table>
   </section>
 
   <section id="view-wifi" class="hidden">
@@ -180,7 +192,7 @@
 
 <script>
 let activeTab = 'overview';
-let cache = { overview: null, assets: [], services: [], connections: [], topology: null, alerts: [], wifi: null, audit: [] };
+let cache = { overview: null, assets: [], services: [], connections: [], topology: null, alerts: [], mitre: [], wifi: null, audit: [] };
 
 function authHeaders() {
   const t = document.getElementById('tokenInput').value.trim();
@@ -209,6 +221,46 @@ function esc(v) {
 function matchesSearch(text) {
   const q = document.getElementById('searchInput').value.trim().toLowerCase();
   return !q || String(text).toLowerCase().includes(q);
+}
+
+function renderTopologySvg(graph) {
+  const svg = document.getElementById('topoSvg');
+  const nodes = (graph && graph.nodes) ? graph.nodes : [];
+  const edges = (graph && graph.edges) ? graph.edges : [];
+  if (!nodes.length) {
+    svg.innerHTML = '<text x="480" y="220" text-anchor="middle" fill="#9ca3af" font-size="14">No topology nodes discovered yet. Run `netspecter topology discover`.</text>';
+    return;
+  }
+  const cx = 480, cy = 220;
+  const pos = {};
+  const coreKinds = new Set(['router', 'firewall', 'switch', 'access_point']);
+  const inner = nodes.filter(n => coreKinds.has(String(n.kind || '').toLowerCase()));
+  const outer = nodes.filter(n => !coreKinds.has(String(n.kind || '').toLowerCase()));
+
+  inner.forEach((n, i) => {
+    const a = (2 * Math.PI * i) / Math.max(1, inner.length) - Math.PI / 2;
+    const r = inner.length === 1 ? 0 : 85;
+    pos[n.id] = { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a), color: '#f59e0b' };
+  });
+  outer.forEach((n, i) => {
+    const a = (2 * Math.PI * i) / Math.max(1, outer.length) - Math.PI / 2;
+    const rx = 340, ry = 165;
+    pos[n.id] = { x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a), color: '#38bdf8' };
+  });
+
+  let html = '';
+  for (const e of edges) {
+    const s = pos[e.source_id], t = pos[e.target_id];
+    if (!s || !t) continue;
+    const stroke = e.layer === 'observed_communication_topology' ? '#22c55e' : '#475569';
+    html += `<line x1="${s.x.toFixed(1)}" y1="${s.y.toFixed(1)}" x2="${t.x.toFixed(1)}" y2="${t.y.toFixed(1)}" stroke="${stroke}" stroke-width="1.5" stroke-opacity="0.75"><title>${esc(e.relation)} (${esc(e.layer)}, conf=${Number(e.confidence||0).toFixed(2)})</title></line>`;
+  }
+  for (const n of nodes) {
+    const p = pos[n.id];
+    const label = n.label || n.ip_address || n.id;
+    html += `<g transform="translate(${p.x.toFixed(1)},${p.y.toFixed(1)})"><circle r="13" fill="#0f172a" stroke="${p.color}" stroke-width="2.5"><title>${esc(label)} | kind=${esc(n.kind)} | ip=${esc(n.ip_address)} | conf=${Number(n.confidence||0).toFixed(2)}</title></circle><text y="26" text-anchor="middle" fill="#e5e7eb" font-size="11">${esc(label.slice(0, 22))}</text></g>`;
+  }
+  svg.innerHTML = html;
 }
 
 function renderActive() {
@@ -244,6 +296,7 @@ function renderActive() {
     .join('');
 
   if (cache.topology) {
+    renderTopologySvg(cache.topology.graph);
     document.getElementById('topoDot').textContent = cache.topology.dot || '(empty topology)';
   }
 
@@ -253,6 +306,14 @@ function renderActive() {
       const cls = (a.severity==='high'||a.severity==='critical') ? 'b-err' : (a.severity==='medium'?'b-warn':'b-ok');
       return `<tr><td><span class="badge ${cls}">${esc(a.severity)}</span></td><td>${esc(a.rule_id)}</td><td>${esc(a.source)}</td><td>${esc(a.destination)}</td><td>${esc(a.description)}</td><td>${esc(a.recommended_investigation)}</td></tr>`;
     }).join('');
+
+  document.querySelector('#mitreTable tbody').innerHTML = (cache.mitre || [])
+    .filter(m => matchesSearch(m.technique.id + ' ' + m.technique.name + ' ' + m.technique.tactic))
+    .map(m => {
+      const sev = m.highest_severity;
+      const cls = (sev==='high'||sev==='critical') ? 'b-err' : (sev==='medium'?'b-warn':'b-ok');
+      return `<tr><td><a href="${esc(m.technique.url)}" target="_blank" rel="noopener" style="color:var(--accent)">${esc(m.technique.id)}</a></td><td>${esc(m.technique.name)}</td><td>${esc(m.technique.tactic)}</td><td><span class="badge ${cls}">${esc(sev)}</span></td><td>${m.alert_count}</td><td>${esc((m.rule_ids||[]).join(', '))}</td></tr>`;
+    }).join('') || '<tr><td colspan="6" style="color:var(--muted)">No MITRE ATT&amp;CK mapped alerts yet.</td></tr>';
 
   if (cache.wifi) {
     document.querySelector('#wifiTable tbody').innerHTML = (cache.wifi.access_points || [])
@@ -268,17 +329,18 @@ function renderActive() {
 
 async function refreshAll() {
   try {
-    const [overview, assets, services, connections, topology, alerts, wifi, audit] = await Promise.all([
+    const [overview, assets, services, connections, topology, alerts, mitre, wifi, audit] = await Promise.all([
       fetchJson('/api/overview'),
       fetchJson('/api/assets'),
       fetchJson('/api/services'),
       fetchJson('/api/connections'),
       fetchJson('/api/topology'),
       fetchJson('/api/alerts'),
+      fetchJson('/api/mitre'),
       fetchJson('/api/wifi'),
       fetchJson('/api/audit'),
     ]);
-    cache = { overview, assets, services, connections, topology, alerts, wifi, audit };
+    cache = { overview, assets, services, connections, topology, alerts, mitre, wifi, audit };
     document.getElementById('statusLine').textContent = 'Live | v' + overview.version + ' | Updated ' + new Date().toLocaleTimeString();
     renderActive();
   } catch (err) {

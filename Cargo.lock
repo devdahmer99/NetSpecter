@@ -1367,7 +1367,7 @@ dependencies = [
 
 [[package]]
 name = "netspecter-capture"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "libc",
@@ -1381,7 +1381,7 @@ dependencies = [
 
 [[package]]
 name = "netspecter-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1412,7 +1412,7 @@ dependencies = [
 
 [[package]]
 name = "netspecter-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "serde",
@@ -1423,7 +1423,7 @@ dependencies = [
 
 [[package]]
 name = "netspecter-detect"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "netspecter-core",
@@ -1438,7 +1438,7 @@ dependencies = [
 
 [[package]]
 name = "netspecter-discovery"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "libc",
@@ -1450,7 +1450,7 @@ dependencies = [
 
 [[package]]
 name = "netspecter-flow"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "netspecter-core",
@@ -1461,7 +1461,7 @@ dependencies = [
 
 [[package]]
 name = "netspecter-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "md5",
@@ -1472,7 +1472,7 @@ dependencies = [
 
 [[package]]
 name = "netspecter-report"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "netspecter-core",
@@ -1484,7 +1484,7 @@ dependencies = [
 
 [[package]]
 name = "netspecter-scanner"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "netspecter-core",
@@ -1496,7 +1496,7 @@ dependencies = [
 
 [[package]]
 name = "netspecter-storage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "netspecter-core",
@@ -1513,7 +1513,7 @@ dependencies = [
 
 [[package]]
 name = "netspecter-topology"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "netspecter-core",
  "netspecter-flow",
@@ -1523,7 +1523,7 @@ dependencies = [
 
 [[package]]
 name = "netspecter-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crossterm",
  "netspecter-capture",
@@ -1539,7 +1539,7 @@ dependencies = [
 
 [[package]]
 name = "netspecter-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "chrono",
@@ -1557,7 +1557,7 @@ dependencies = [
 
 [[package]]
 name = "netspecter-wifi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "netspecter-core",

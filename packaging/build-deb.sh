@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="0.1.0"
+VERSION="$(grep -m1 '^version = ' Cargo.toml | sed 's/version = "\(.*\)"/\1/')"
 ARCH="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
 PKG_DIR="target/deb/netspecter_${VERSION}_${ARCH}"
 

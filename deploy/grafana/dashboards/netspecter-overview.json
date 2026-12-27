@@ -1,0 +1,105 @@
+{
+  "uid": "netspecter-overview",
+  "title": "NetSpecter — Network Intelligence & Purple Team",
+  "tags": ["netspecter", "network", "security", "purple-team"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Active Hosts",
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
+      "targets": [{ "expr": "netspecter_hosts_active", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Total Discovered Hosts",
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
+      "targets": [{ "expr": "netspecter_hosts_total", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Open Services",
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
+      "targets": [{ "expr": "netspecter_services_total", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Active Sockets",
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
+      "targets": [{ "expr": "netspecter_active_sockets_total", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Topology Nodes",
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 0 },
+      "targets": [{ "expr": "netspecter_topology_nodes_total", "refId": "A" }]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "High / Critical Alerts",
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum(netspecter_alerts_total{severity=~\"high|critical\"})",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Interface Throughput (RX / TX bytes/s)",
+      "gridPos": { "h": 9, "w": 14, "x": 0, "y": 4 },
+      "fieldConfig": {
+        "defaults": { "unit": "Bps" }
+      },
+      "targets": [
+        {
+          "expr": "rate(netspecter_interface_rx_bytes_total[1m])",
+          "legendFormat": "RX {{interface}}",
+          "refId": "A"
+        },
+        {
+          "expr": "rate(netspecter_interface_tx_bytes_total[1m])",
+          "legendFormat": "TX {{interface}}",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "barchart",
+      "title": "Alerts by Severity",
+      "gridPos": { "h": 9, "w": 10, "x": 14, "y": 4 },
+      "targets": [
+        {
+          "expr": "netspecter_alerts_total",
+          "legendFormat": "{{severity}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Interface Errors & Packet Drops",
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 13 },
+      "targets": [
+        {
+          "expr": "rate(netspecter_interface_errors_drops_total[1m])",
+          "legendFormat": "{{interface}}",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

@@ -27,11 +27,11 @@ Ferramenta profissional de **Network Intelligence, Descoberta, Análise de Proto
 | `crates/netspecter-flow` | Rastreamento bidirecional de fluxos TCP/UDP, Top Talkers/Protocols/Ports, detecção de anomalias TCP (retransmissões, fora de ordem, resets, conexões longas e volume) e monitoramento em tempo real de banda (`/proc/net/dev`) e sockets ativos (`/proc/net/{tcp,udp}`). |
 | `crates/netspecter-topology` | Construtor de grafos distinguindo `PhysicalTopology`, `LogicalTopology` e `ObservedCommunicationTopology` com escore de confiança, descoberta de caminho por Traceroute e exportação **Graphviz DOT** e **JSON**. |
 | `crates/netspecter-wifi` | Inteligência Wi-Fi em Linux: detecção de adaptadores e capacidades (*monitor mode* e 6 GHz sem desconectar a interface ativa), parser de `iw scan`, mapeamento de canais 2.4/5/6 GHz, detecção de sobreposição e congestionamento. |
-| `crates/netspecter-detect` | Engine de detecção com regras configuráveis (embutidas ou via TOML externo), detecção de **Baseline & Drift** (novos hosts, troca de MAC, novos serviços e drift de versão), sistema de plugins (JSON via stdin/stdout), notificações em tempo real via **Webhooks** (Discord/Slack/JSON) e exportação **SIEM** (`ECS`, `CEF`, `NDJSON`, `Syslog RFC 5424`). |
+| `crates/netspecter-detect` | Engine de detecção com regras configuráveis (embutidas ou via TOML externo), mapeamento **MITRE ATT&CK®**, detector estatístico de **Beaconing periódico**, **Baseline & Drift**, sistema de plugins (JSON via stdin/stdout), **Webhooks** (Discord/Slack/JSON) e exportação **SIEM** (`ECS` com `threat.technique.*`, `CEF`, `NDJSON`, `Syslog RFC 5424`). |
 | `crates/netspecter-report` | Geração de relatórios estruturados em **JSON**, **CSV**, **Markdown**, **HTML** e **DOT**. |
 | `crates/netspecter-storage` | Persistência em SQLite (`rusqlite` embutido, modo WAL, foreign keys), migrations versionadas, histórico de mudanças (`network_events`), trilha de auditoria (`audit_logs`) e retenção configurável. |
 | `crates/netspecter-tui` | Interface interativa em terminal com **Ratatui** contendo **12 views**, busca ao vivo e gráfico sparkline de banda. |
-| `crates/netspecter-web` | Servidor **Axum** com REST API (`/api/*`), WebSocket ao vivo (`/ws/live`), métricas **Prometheus** (`/metrics`), autenticação opcional via `Bearer` token e Dashboard Web dark-mode 100% offline. |
+| `crates/netspecter-web` | Servidor **Axum** com REST API (`/api/*`, `/api/mitre`), WebSocket ao vivo (`/ws/live`), métricas **Prometheus** (`/metrics`), autenticação opcional via `Bearer` token e Dashboard Web dark-mode 100% offline com **grafo SVG interativo de topologia** e painel **MITRE ATT&CK®**. |
 | `crates/netspecter-cli` | Binário `netspecter` com banner ASCII estilo Kali (`--no-banner`), diagnóstico `doctor`, atualização OUI IEEE (`oui update`), saída `table`/`json`, autocompletar nativo e benchmarks integrados. |
 
 ---
@@ -51,7 +51,7 @@ sudo setcap cap_net_raw,cap_net_admin=eip ./target/release/netspecter
 
 ---
 
-## Compilação, Testes, `.deb` e Docker
+## Compilação, Testes, `.deb`, Docker e Stack Grafana
 
 ```bash
 # Verificações de qualidade e testes
@@ -64,13 +64,19 @@ cargo build --release
 
 # Gerar pacote .deb instalável (Kali / Debian / Ubuntu / Parrot)
 bash packaging/build-deb.sh
-sudo dpkg -i target/deb/netspecter_0.1.0_amd64.deb
+sudo dpkg -i target/deb/netspecter_0.2.0_amd64.deb
 
-# Subir Dashboard Web + Prometheus /metrics via Docker Compose
+# Subir apenas o NetSpecter Web + Prometheus /metrics via Docker
 docker compose up -d --build
+
+# Subir stack completa de observabilidade (NetSpecter + Prometheus + Grafana pré-provisionado)
+docker compose -f deploy/docker-compose.observability.yml up -d --build
 ```
 
-Para coletar métricas no **Prometheus / Grafana**, consulte o exemplo em [`deploy/prometheus.yml.example`](deploy/prometheus.yml.example) apontando para `GET /metrics`. Para expor com HTTPS automático na VPS, utilize [`deploy/Caddyfile.example`](deploy/Caddyfile.example) e [`deploy/netspecter.service`](deploy/netspecter.service).
+- **NetSpecter Web Dashboard & API:** `http://localhost:8080`
+- **Métricas Prometheus:** `http://localhost:8080/metrics` ([`deploy/prometheus.yml.example`](deploy/prometheus.yml.example))
+- **Grafana pré-provisionado:** `http://localhost:3000` (`admin` / `admin`) com dashboard pronto em [`deploy/grafana/dashboards/netspecter-overview.json`](deploy/grafana/dashboards/netspecter-overview.json)
+- **VPS com HTTPS automático:** [`deploy/Caddyfile.example`](deploy/Caddyfile.example) e [`deploy/netspecter.service`](deploy/netspecter.service)
 
 ---
 
@@ -99,7 +105,7 @@ netspecter scan ports 192.168.1.1 --ports 22,80,443,8080 --udp
 netspecter scan services 192.168.1.1
 netspecter audit-tls 192.168.1.1 --port 443
 
-# Captura ao vivo e análise offline de PCAP/PCAPNG
+# Captura ao vivo e análise offline de PCAP/PCAPNG (incluindo Beaconing Purple Team)
 netspecter capture --list-devices
 netspecter capture -i eth0 -f "tcp port 443 or udp port 53" -c 100 -w lab.pcap
 netspecter analyze pcap lab.pcap --protocol tls --tree
@@ -107,6 +113,7 @@ netspecter analyze packet lab.pcap --id 1 --hex
 netspecter analyze stream lab.pcap --stream-index 0 --hex
 netspecter analyze flows lab.pcap --top 10
 netspecter analyze dns lab.pcap --top 15
+netspecter analyze beacon lab.pcap --min-observations 5 --max-cv 0.25 --emit-alerts
 
 # Monitoramento em tempo real
 netspecter monitor live --interval-ms 1000 -n 10

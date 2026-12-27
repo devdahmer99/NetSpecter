@@ -36,6 +36,11 @@ pub fn export_alerts_siem(alerts: &[SecurityAlert], format: SiemFormat) -> Resul
 
 /// Formats a single alert as an Elastic Common Schema (ECS) JSON document.
 fn format_ecs_line(alert: &SecurityAlert) -> Result<String> {
+    let mitre = crate::mitre::map_rule_to_mitre(&alert.rule_id);
+    let technique_ids: Vec<&str> = mitre.iter().map(|t| t.id.as_str()).collect();
+    let technique_names: Vec<&str> = mitre.iter().map(|t| t.name.as_str()).collect();
+    let tactic_names: Vec<&str> = mitre.iter().map(|t| t.tactic.as_str()).collect();
+
     let doc = serde_json::json!({
         "@timestamp": alert.timestamp.to_rfc3339(),
         "ecs": { "version": "8.11.0" },
@@ -49,6 +54,14 @@ fn format_ecs_line(alert: &SecurityAlert) -> Result<String> {
         "rule": {
             "id": alert.rule_id,
             "name": alert.rule_id,
+        },
+        "threat": {
+            "framework": "MITRE ATT&CK",
+            "tactic": { "name": tactic_names },
+            "technique": {
+                "id": technique_ids,
+                "name": technique_names,
+            }
         },
         "source": { "address": alert.source },
         "destination": { "address": alert.destination },

@@ -12,8 +12,8 @@ use netspecter_capture::{
 };
 use netspecter_core::{AssetStatus, AuditEvent, CidrBlock, NetSpecterConfig, OuiDatabase};
 use netspecter_detect::{
-    export_alerts_siem, load_rules_from_toml, run_plugins_in_dir, send_webhook_alerts,
-    DetectionEngine, NetworkBaseline,
+    detect_beacons, export_alerts_siem, load_rules_from_toml, run_plugins_in_dir,
+    send_webhook_alerts, BeaconConfig, DetectionEngine, NetworkBaseline,
 };
 use netspecter_discovery::{
     discover_interfaces, discover_local_networks, discover_neighbors, discover_routes,
@@ -390,6 +390,91 @@ pub async fn run(cli: Cli) -> Result<()> {
                         );
                     }
                 }
+                Ok(())
+            }
+            AnalyzeCommand::Beacon {
+                file,
+                filter,
+                min_observations,
+                max_cv,
+                emit_alerts,
+            } => {
+                let provider = PcapFileProvider::open(&file, filter.as_deref())?;
+                let mut decoded = Vec::new();
+                run_capture_pipeline(provider, true, None, None, 512, |pkt| {
+                    decoded.push(pkt);
+                    Ok(())
+                })
+                .await?;
+
+                let beacon_cfg = BeaconConfig {
+                    min_observations: min_observations.max(3),
+                    max_interval_cv: max_cv.clamp(0.01, 1.0),
+                    ..BeaconConfig::default()
+                };
+                let findings = detect_beacons(&decoded, &beacon_cfg);
+
+                let storage = StorageEngine::open(&config.storage.database_path)?;
+                if emit_alerts {
+                    for finding in &findings {
+                        storage.insert_alert(&finding.to_alert())?;
+                    }
+                }
+                storage.record_audit_event(&AuditEvent::new(
+                    "analyze.beacon",
+                    file.display().to_string(),
+                    "ok",
+                    Some(format!(
+                        "packets={}, candidates={}, emitted_alerts={}",
+                        decoded.len(),
+                        findings.len(),
+                        emit_alerts
+                    )),
+                ))?;
+
+                if cli.format == OutputFormat::Json {
+                    return output::print_json(&findings);
+                }
+
+                if findings.is_empty() {
+                    println!(
+                        "No periodic beaconing patterns detected in '{}' ({} packets analyzed).",
+                        file.display(),
+                        decoded.len()
+                    );
+                    return Ok(());
+                }
+
+                let mut table = comfy_table::Table::new();
+                table.load_preset(comfy_table::presets::UTF8_FULL_CONDENSED);
+                table.set_header(vec![
+                    "Source",
+                    "Destination",
+                    "Proto",
+                    "Check-ins",
+                    "Mean Interval",
+                    "Jitter CV",
+                    "Score",
+                    "MITRE ATT&CK",
+                ]);
+                for f in &findings {
+                    let mitre: Vec<&str> =
+                        f.mitre_techniques.iter().map(|t| t.id.as_str()).collect();
+                    table.add_row(vec![
+                        f.source_ip.to_string(),
+                        format!("{}:{}", f.destination_ip, f.destination_port),
+                        f.protocol.clone(),
+                        f.observation_count.to_string(),
+                        format!(
+                            "{:.2}s (±{:.2}s)",
+                            f.mean_interval_secs, f.stddev_interval_secs
+                        ),
+                        format!("{:.3}", f.interval_cv),
+                        format!("{:.0}%", f.periodicity_score * 100.0),
+                        mitre.join(", "),
+                    ]);
+                }
+                println!("{table}");
                 Ok(())
             }
         },

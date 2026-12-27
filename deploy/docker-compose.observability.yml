@@ -1,0 +1,57 @@
+# Full Observability Stack: NetSpecter + Prometheus + Grafana (pre-provisioned)
+# Launch from repository root:
+#   docker compose -f deploy/docker-compose.observability.yml up -d --build
+#
+# Endpoints:
+#   - NetSpecter Web UI & API : http://localhost:8080
+#   - NetSpecter Metrics      : http://localhost:8080/metrics
+#   - Prometheus              : http://localhost:9090
+#   - Grafana (admin / admin) : http://localhost:3000
+
+services:
+  netspecter:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: netspecter
+    restart: unless-stopped
+    network_mode: host
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    volumes:
+      - netspecter-data:/data
+    command:
+      - "--no-banner"
+      - "--db"
+      - "/data/netspecter.db"
+      - "web"
+      - "--bind"
+      - "0.0.0.0:8080"
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: netspecter-prometheus
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./prometheus.yml.example:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: netspecter-grafana
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+
+volumes:
+  netspecter-data:
+  prometheus-data:
+  grafana-data:

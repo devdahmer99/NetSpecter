@@ -655,6 +655,28 @@ pub enum AnalyzeCommand {
         #[arg(long, default_value_t = 15)]
         top: usize,
     },
+
+    /// Detect periodic C2/beaconing traffic patterns in a PCAP file with MITRE ATT&CK mapping.
+    Beacon {
+        /// Path to the `.pcap` or `.pcapng` file.
+        file: PathBuf,
+
+        /// Optional BPF filter applied during replay.
+        #[arg(short = 'f', long)]
+        filter: Option<String>,
+
+        /// Minimum number of distinct check-ins required to score periodicity.
+        #[arg(long, default_value_t = 5)]
+        min_observations: usize,
+
+        /// Maximum allowed interval coefficient of variation (`stddev / mean`, e.g. `0.25`).
+        #[arg(long, default_value_t = 0.25)]
+        max_cv: f64,
+
+        /// Persist detected beacon candidates as `NS-BEACON-001` SecurityAlerts in SQLite.
+        #[arg(long)]
+        emit_alerts: bool,
+    },
 }
 
 #[derive(Debug, Args)]

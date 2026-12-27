@@ -13,7 +13,7 @@ use axum::response::{Html, IntoResponse, Json};
 use axum::routing::get;
 use axum::Router;
 use netspecter_core::{AssetStatus, NetSpecterError, OuiDatabase, Result};
-use netspecter_detect::AlertSeverity;
+use netspecter_detect::{summarize_mitre_coverage, AlertSeverity};
 use netspecter_discovery::{discover_interfaces, discover_neighbors, discover_routes};
 use netspecter_flow::{read_active_connections, read_interface_counters};
 use netspecter_storage::StorageEngine;
@@ -56,6 +56,7 @@ pub fn build_router(config: &WebServerConfig, oui_db: OuiDatabase) -> Router {
         .route("/api/services", get(api_services))
         .route("/api/topology", get(api_topology))
         .route("/api/alerts", get(api_alerts))
+        .route("/api/mitre", get(api_mitre))
         .route("/api/connections", get(api_connections))
         .route("/api/wifi", get(api_wifi))
         .route("/api/audit", get(api_audit))
@@ -298,6 +299,18 @@ async fn api_alerts(
         StorageEngine::open(&state.db_path).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let alerts = storage.list_alerts(None).unwrap_or_default();
     Ok(Json(alerts))
+}
+
+async fn api_mitre(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> std::result::Result<impl IntoResponse, StatusCode> {
+    check_auth(&headers, &state)?;
+    let storage =
+        StorageEngine::open(&state.db_path).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let alerts = storage.list_alerts(None).unwrap_or_default();
+    let coverage = summarize_mitre_coverage(&alerts);
+    Ok(Json(coverage))
 }
 
 async fn api_connections(
