@@ -11,6 +11,7 @@ chrono.workspace = true
 netspecter-core = { path = "../netspecter-core" }
 netspecter-flow = { path = "../netspecter-flow" }
 netspecter-protocol = { path = "../netspecter-protocol" }
+netspecter-topology = { path = "../netspecter-topology" }
 rusqlite.workspace = true
 serde_json.workspace = true
 uuid.workspace = true

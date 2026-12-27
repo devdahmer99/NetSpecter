@@ -585,6 +585,51 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
+/// Prints topology graph nodes and edges as formatted tables or JSON.
+pub fn render_topology(
+    graph: &netspecter_topology::TopologyGraph,
+    format: OutputFormat,
+) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(graph);
+    }
+
+    let mut nodes_table = new_table();
+    nodes_table.set_header(["Node ID", "Label", "Kind", "IP", "MAC", "Conf."]);
+    for n in &graph.nodes {
+        nodes_table.add_row([
+            n.id.clone(),
+            n.label.clone(),
+            n.kind.to_string(),
+            n.ip_address
+                .map(|ip| ip.to_string())
+                .unwrap_or_else(|| "-".to_string()),
+            n.mac_address.clone().unwrap_or_else(|| "-".to_string()),
+            format!("{:.2}", n.confidence),
+        ]);
+    }
+    println!("{nodes_table}");
+
+    let mut edges_table = new_table();
+    edges_table.set_header(["Source", "Target", "Relation", "Layer", "Conf."]);
+    for e in &graph.edges {
+        edges_table.add_row([
+            e.source_id.clone(),
+            e.target_id.clone(),
+            e.relation.to_string(),
+            e.layer.to_string(),
+            format!("{:.2}", e.confidence),
+        ]);
+    }
+    println!("{edges_table}");
+    println!(
+        "Topology Summary: nodes={} | edges={}",
+        graph.nodes.len(),
+        graph.edges.len()
+    );
+    Ok(())
+}
+
 fn new_table() -> Table {
     let mut table = Table::new();
     table

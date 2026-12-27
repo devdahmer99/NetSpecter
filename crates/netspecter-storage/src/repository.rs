@@ -616,6 +616,128 @@ impl StorageEngine {
         Ok(())
     }
 
+    /// Persists a [`netspecter_topology::TopologyGraph`] into `topology_nodes` and `topology_edges`.
+    pub fn save_topology_graph(&self, graph: &netspecter_topology::TopologyGraph) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        for node in &graph.nodes {
+            let kind_json =
+                serde_json::to_string(&node.kind).unwrap_or_else(|_| "\"host\"".to_string());
+            self.conn
+                .execute(
+                    r#"
+                    INSERT INTO topology_nodes (id, label, node_type, ip_address, mac_address, confidence, updated_at)
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                    ON CONFLICT(id) DO UPDATE SET
+                        label = excluded.label,
+                        node_type = excluded.node_type,
+                        ip_address = COALESCE(excluded.ip_address, topology_nodes.ip_address),
+                        mac_address = COALESCE(excluded.mac_address, topology_nodes.mac_address),
+                        confidence = excluded.confidence,
+                        updated_at = excluded.updated_at
+                    "#,
+                    params![
+                        node.id,
+                        node.label,
+                        kind_json,
+                        node.ip_address.map(|ip| ip.to_string()),
+                        node.mac_address,
+                        node.confidence,
+                        now,
+                    ],
+                )
+                .map_err(|e| NetSpecterError::Storage(e.to_string()))?;
+        }
+
+        for edge in &graph.edges {
+            let rel_json = serde_json::to_string(&edge.relation)
+                .unwrap_or_else(|_| "\"same_subnet\"".to_string());
+            let layer_json = serde_json::to_string(&edge.layer)
+                .unwrap_or_else(|_| "\"logical_topology\"".to_string());
+            self.conn
+                .execute(
+                    r#"
+                    INSERT INTO topology_edges (id, source_node_id, target_node_id, relation_type, topology_layer, confidence, updated_at)
+                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                    ON CONFLICT(id) DO UPDATE SET
+                        confidence = excluded.confidence,
+                        updated_at = excluded.updated_at
+                    "#,
+                    params![
+                        edge.id,
+                        edge.source_id,
+                        edge.target_id,
+                        rel_json,
+                        layer_json,
+                        edge.confidence,
+                        now,
+                    ],
+                )
+                .map_err(|e| NetSpecterError::Storage(e.to_string()))?;
+        }
+
+        Ok(())
+    }
+
+    /// Loads the persisted [`netspecter_topology::TopologyGraph`] from SQLite.
+    pub fn load_topology_graph(&self) -> Result<netspecter_topology::TopologyGraph> {
+        let mut node_stmt = self
+            .conn
+            .prepare(
+                "SELECT id, label, node_type, ip_address, mac_address, confidence FROM topology_nodes ORDER BY id ASC",
+            )
+            .map_err(|e| NetSpecterError::Storage(e.to_string()))?;
+        let node_rows = node_stmt
+            .query_map([], |row| {
+                let kind_str: String = row.get(2)?;
+                let ip_opt: Option<String> = row.get(3)?;
+                Ok(netspecter_topology::TopologyNode {
+                    id: row.get(0)?,
+                    label: row.get(1)?,
+                    kind: serde_json::from_str(&kind_str)
+                        .unwrap_or(netspecter_topology::NodeKind::Host),
+                    ip_address: ip_opt.and_then(|s| s.parse::<IpAddr>().ok()),
+                    mac_address: row.get(4)?,
+                    confidence: row.get(5)?,
+                })
+            })
+            .map_err(|e| NetSpecterError::Storage(e.to_string()))?;
+
+        let mut nodes = Vec::new();
+        for n in node_rows {
+            nodes.push(n.map_err(|e| NetSpecterError::Storage(e.to_string()))?);
+        }
+
+        let mut edge_stmt = self
+            .conn
+            .prepare(
+                "SELECT id, source_node_id, target_node_id, relation_type, topology_layer, confidence FROM topology_edges ORDER BY id ASC",
+            )
+            .map_err(|e| NetSpecterError::Storage(e.to_string()))?;
+        let edge_rows = edge_stmt
+            .query_map([], |row| {
+                let rel_str: String = row.get(3)?;
+                let layer_str: String = row.get(4)?;
+                Ok(netspecter_topology::TopologyEdge {
+                    id: row.get(0)?,
+                    source_id: row.get(1)?,
+                    target_id: row.get(2)?,
+                    relation: serde_json::from_str(&rel_str)
+                        .unwrap_or(netspecter_topology::EdgeRelation::SameSubnet),
+                    layer: serde_json::from_str(&layer_str)
+                        .unwrap_or(netspecter_topology::TopologyLayer::LogicalTopology),
+                    confidence: row.get(5)?,
+                })
+            })
+            .map_err(|e| NetSpecterError::Storage(e.to_string()))?;
+
+        let mut edges = Vec::new();
+        for e in edge_rows {
+            edges.push(e.map_err(|e| NetSpecterError::Storage(e.to_string()))?);
+        }
+
+        Ok(netspecter_topology::TopologyGraph { nodes, edges })
+    }
+
     fn find_asset_by_ip(&self, ip: &str) -> Result<Option<NetworkAsset>> {
         self.conn
             .query_row(

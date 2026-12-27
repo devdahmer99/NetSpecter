@@ -634,6 +634,7 @@ dependencies = [
  "netspecter-protocol",
  "netspecter-scanner",
  "netspecter-storage",
+ "netspecter-topology",
  "serde",
  "serde_json",
  "tempfile",
@@ -706,10 +707,21 @@ dependencies = [
  "netspecter-core",
  "netspecter-flow",
  "netspecter-protocol",
+ "netspecter-topology",
  "rusqlite",
  "serde_json",
  "tempfile",
  "uuid",
+]
+
+[[package]]
+name = "netspecter-topology"
+version = "0.1.0"
+dependencies = [
+ "netspecter-core",
+ "netspecter-flow",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

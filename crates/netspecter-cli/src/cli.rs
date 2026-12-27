@@ -79,6 +79,9 @@ pub enum Commands {
     /// Real-time interface bandwidth, active connections, and live host telemetry.
     Monitor(MonitorArgs),
 
+    /// Network topology graph discovery, visualization, and DOT/JSON export.
+    Topology(TopologyArgs),
+
     /// Inspect CIDR subnet math (network, netmask, broadcast, host bounds, scope status).
     Cidr {
         /// CIDR block in `<ip>/<prefix>` notation (e.g., `192.168.1.0/24` or `fd00::/64`).
@@ -87,6 +90,63 @@ pub enum Commands {
 
     /// Configuration utilities.
     Config(ConfigArgs),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum TopologyLayerArg {
+    Physical,
+    Logical,
+    Communication,
+}
+
+impl From<TopologyLayerArg> for netspecter_topology::TopologyLayer {
+    fn from(v: TopologyLayerArg) -> Self {
+        match v {
+            TopologyLayerArg::Physical => Self::PhysicalTopology,
+            TopologyLayerArg::Logical => Self::LogicalTopology,
+            TopologyLayerArg::Communication => Self::ObservedCommunicationTopology,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum TopologyExportFormat {
+    Dot,
+    Json,
+}
+
+#[derive(Debug, Args)]
+pub struct TopologyArgs {
+    #[command(subcommand)]
+    pub command: TopologyCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TopologyCommand {
+    /// Discover and persist network topology from local interfaces, routes, neighbors, and inventory.
+    Discover,
+
+    /// Display the persisted network topology nodes and edges.
+    Show {
+        /// Optional topology layer filter (`physical`, `logical`, `communication`).
+        #[arg(long, value_enum)]
+        layer: Option<TopologyLayerArg>,
+    },
+
+    /// Export the persisted network topology to Graphviz DOT or JSON.
+    Export {
+        /// Export format (`dot` or `json`).
+        #[arg(long = "export-format", value_enum, default_value_t = TopologyExportFormat::Dot)]
+        export_format: TopologyExportFormat,
+
+        /// Optional topology layer filter (`physical`, `logical`, `communication`).
+        #[arg(long, value_enum)]
+        layer: Option<TopologyLayerArg>,
+
+        /// Optional output file path (prints to stdout if omitted).
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Args)]

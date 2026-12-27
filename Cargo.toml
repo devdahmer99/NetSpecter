@@ -7,6 +7,7 @@ members = [
     "crates/netspecter-protocol",
     "crates/netspecter-capture",
     "crates/netspecter-flow",
+    "crates/netspecter-topology",
     "crates/netspecter-storage",
     "crates/netspecter-cli",
 ]

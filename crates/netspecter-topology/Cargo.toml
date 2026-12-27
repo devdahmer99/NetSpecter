@@ -1,0 +1,13 @@
+[package]
+name = "netspecter-topology"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Network topology graph builder (Physical, Logical, Observed Communication) with DOT and JSON export for NetSpecter"
+
+[dependencies]
+netspecter-core = { path = "../netspecter-core" }
+netspecter-flow = { path = "../netspecter-flow" }
+serde.workspace = true
+serde_json.workspace = true

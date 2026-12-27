@@ -19,11 +19,12 @@ use netspecter_flow::{
 use netspecter_protocol::PacketFilter;
 use netspecter_scanner::{parse_port_spec, ScanOptions, ScannerEngine};
 use netspecter_storage::{AssetUpsertOutcome, StorageEngine};
+use netspecter_topology::{export_dot, export_json, TopologyBuilder};
 use tracing::info;
 
 use crate::cli::{
     AnalyzeCommand, Cli, Commands, ConfigCommand, DiscoveryCommand, MonitorCommand, OutputFormat,
-    ScanCommand, ScanCommonOpts,
+    ScanCommand, ScanCommonOpts, TopologyCommand, TopologyExportFormat,
 };
 use crate::output;
 
@@ -303,6 +304,73 @@ pub async fn run(cli: Cli) -> Result<()> {
                 Ok(())
             }
         },
+        Commands::Topology(topo_args) => {
+            let storage = StorageEngine::open(&config.storage.database_path)?;
+            match topo_args.command {
+                TopologyCommand::Discover => {
+                    let interfaces = discover_interfaces(&oui_db)?;
+                    let routes = discover_routes()?;
+                    let neighbors = discover_neighbors(&oui_db)?;
+                    let assets = storage.list_assets(None, false)?;
+
+                    let local_ips: Vec<IpAddr> = interfaces
+                        .iter()
+                        .filter(|i| !i.is_loopback && i.is_up)
+                        .flat_map(|i| i.addresses.iter().map(|a| a.ip))
+                        .collect();
+
+                    let mut builder = TopologyBuilder::new();
+                    builder.ingest_interfaces(&interfaces);
+                    builder.ingest_routes(&routes);
+                    builder.ingest_neighbors(&local_ips, &neighbors);
+                    builder.ingest_assets(&assets);
+
+                    let graph = builder.build();
+                    storage.save_topology_graph(&graph)?;
+                    storage.record_audit_event(&AuditEvent::new(
+                        "topology.discover",
+                        "local",
+                        "ok",
+                        Some(format!(
+                            "nodes={}, edges={}",
+                            graph.nodes.len(),
+                            graph.edges.len()
+                        )),
+                    ))?;
+                    output::render_topology(&graph, cli.format)
+                }
+                TopologyCommand::Show { layer } => {
+                    let loaded = storage.load_topology_graph()?;
+                    let graph = match layer {
+                        Some(l) => loaded.filter_layer(l.into()),
+                        None => loaded,
+                    };
+                    output::render_topology(&graph, cli.format)
+                }
+                TopologyCommand::Export {
+                    export_format,
+                    layer,
+                    output: out_path,
+                } => {
+                    let loaded = storage.load_topology_graph()?;
+                    let graph = match layer {
+                        Some(l) => loaded.filter_layer(l.into()),
+                        None => loaded,
+                    };
+                    let rendered = match export_format {
+                        TopologyExportFormat::Dot => export_dot(&graph),
+                        TopologyExportFormat::Json => export_json(&graph)?,
+                    };
+                    if let Some(path) = out_path {
+                        std::fs::write(&path, rendered)?;
+                        println!("Exported topology to {}", path.display());
+                    } else {
+                        print!("{rendered}");
+                    }
+                    Ok(())
+                }
+            }
+        }
         Commands::Scan(scan_args) => {
             let storage = StorageEngine::open(&config.storage.database_path)?;
             let engine = ScannerEngine::new(&config);

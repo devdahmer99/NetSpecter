@@ -22,6 +22,7 @@ netspecter-flow = { path = "../netspecter-flow" }
 netspecter-protocol = { path = "../netspecter-protocol" }
 netspecter-scanner = { path = "../netspecter-scanner" }
 netspecter-storage = { path = "../netspecter-storage" }
+netspecter-topology = { path = "../netspecter-topology" }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
