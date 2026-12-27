@@ -1,0 +1,28 @@
+services:
+  netspecter:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: netspecter
+    restart: unless-stopped
+    # Host networking allows NetSpecter to inspect real LAN/VPS interfaces and subnets.
+    network_mode: host
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    environment:
+      # Optional: uncomment to protect /api/*, /ws/live, and /metrics with a Bearer token.
+      # - NETSPECTER_API_TOKEN=change-me-to-a-strong-secret
+      - RUST_LOG=info
+    volumes:
+      - netspecter-data:/data
+    command:
+      - "--no-banner"
+      - "--db"
+      - "/data/netspecter.db"
+      - "web"
+      - "--bind"
+      - "0.0.0.0:8080"
+
+volumes:
+  netspecter-data:

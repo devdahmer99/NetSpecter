@@ -52,9 +52,16 @@ impl OuiDatabase {
         Self { entries }
     }
 
-    /// Loads additional OUI mappings from a file (`XX:XX:XX<tab/space>Vendor Name` or `XXXXXX Vendor Name`).
+    /// Loads additional OUI mappings from a file, supporting both:
+    /// - Simple format: `XX:XX:XX<tab/space>Vendor Name`
+    /// - Official IEEE `oui.txt` format: `XX-XX-XX   (hex)   Vendor Name`
     pub fn load_from_file(&mut self, path: &Path) -> Result<usize> {
         let content = std::fs::read_to_string(path)?;
+        Ok(self.load_from_str(&content))
+    }
+
+    /// Parses OUI entries from a string buffer.
+    pub fn load_from_str(&mut self, content: &str) -> usize {
         let mut loaded = 0usize;
 
         for line in content.lines() {
@@ -62,13 +69,20 @@ impl OuiDatabase {
             if trimmed.is_empty() || trimmed.starts_with('#') {
                 continue;
             }
-            let mut parts = trimmed.splitn(2, |c: char| c.is_whitespace());
-            let Some(raw_prefix) = parts.next() else {
-                continue;
+
+            let (raw_prefix, vendor) = if let Some((left, right)) = trimmed.split_once("(hex)") {
+                (left.trim(), right.trim())
+            } else {
+                let mut parts = trimmed.splitn(2, |c: char| c.is_whitespace());
+                let Some(p) = parts.next() else {
+                    continue;
+                };
+                let Some(v) = parts.next().map(str::trim) else {
+                    continue;
+                };
+                (p, v)
             };
-            let Some(vendor) = parts.next().map(str::trim) else {
-                continue;
-            };
+
             if vendor.is_empty() {
                 continue;
             }
@@ -89,7 +103,19 @@ impl OuiDatabase {
             }
         }
 
-        Ok(loaded)
+        loaded
+    }
+
+    /// Returns the total number of OUI vendor entries currently loaded.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Returns `true` if no OUI entries are loaded.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
     }
 
     /// Looks up the hardware vendor for a MAC address.

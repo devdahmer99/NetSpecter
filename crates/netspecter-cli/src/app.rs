@@ -12,7 +12,8 @@ use netspecter_capture::{
 };
 use netspecter_core::{AssetStatus, AuditEvent, CidrBlock, NetSpecterConfig, OuiDatabase};
 use netspecter_detect::{
-    export_alerts_siem, load_rules_from_toml, run_plugins_in_dir, DetectionEngine, NetworkBaseline,
+    export_alerts_siem, load_rules_from_toml, run_plugins_in_dir, send_webhook_alerts,
+    DetectionEngine, NetworkBaseline,
 };
 use netspecter_discovery::{
     discover_interfaces, discover_local_networks, discover_neighbors, discover_routes,
@@ -33,11 +34,11 @@ use netspecter_topology::{
 };
 use netspecter_web::{serve_web, WebServerConfig};
 use netspecter_wifi::{analyze_channels, discover_wifi_interfaces, scan_wifi_networks};
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::cli::{
     AnalyzeCommand, BaselineCommand, Cli, Commands, ConfigCommand, DiscoveryCommand,
-    MonitorCommand, OutputFormat, ScanCommand, ScanCommonOpts, TopologyCommand,
+    MonitorCommand, OuiCommand, OutputFormat, ScanCommand, ScanCommonOpts, TopologyCommand,
     TopologyExportFormat, WifiCommand,
 };
 use crate::output;
@@ -81,6 +82,71 @@ pub async fn run(cli: Cli) -> Result<()> {
             let block: CidrBlock = cidr.parse()?;
             output::render_cidr_details(&block.details(), cli.format)
         }
+        Commands::Oui(oui_args) => match oui_args.command {
+            OuiCommand::Update { output, url } => {
+                let client = reqwest::Client::builder()
+                    .timeout(Duration::from_secs(30))
+                    .user_agent(concat!("NetSpecter/", env!("CARGO_PKG_VERSION")))
+                    .build()
+                    .context("failed to build HTTP client")?;
+                let response = client
+                    .get(&url)
+                    .send()
+                    .await
+                    .with_context(|| format!("failed to download OUI database from {url}"))?;
+                if !response.status().is_success() {
+                    bail!(
+                        "OUI download from {} returned HTTP {}",
+                        url,
+                        response.status()
+                    );
+                }
+                let body = response
+                    .text()
+                    .await
+                    .context("failed to read OUI response body")?;
+
+                let mut verifier = OuiDatabase::with_builtin();
+                let parsed_count = verifier.load_from_str(&body);
+                if parsed_count == 0 {
+                    bail!("downloaded file from {url} contained 0 valid OUI entries");
+                }
+
+                std::fs::write(&output, &body).with_context(|| {
+                    format!("failed to write OUI database to {}", output.display())
+                })?;
+
+                if let Ok(storage) = StorageEngine::open(&config.storage.database_path) {
+                    let _ = storage.record_audit_event(&AuditEvent::new(
+                        "oui.update",
+                        output.display().to_string(),
+                        "ok",
+                        Some(format!("parsed_entries={parsed_count}, source={url}")),
+                    ));
+                }
+
+                if cli.format == OutputFormat::Json {
+                    output::print_json(&serde_json::json!({
+                        "status": "ok",
+                        "source_url": url,
+                        "output_path": output,
+                        "entries_parsed": parsed_count
+                    }))
+                } else {
+                    println!(
+                        "Updated OUI database at {} ({} vendor prefixes parsed).",
+                        output.display(),
+                        parsed_count
+                    );
+                    println!(
+                        "Tip: set `custom_oui_path = \"{}\"` under `[discovery]` in netspecter.toml.",
+                        output.display()
+                    );
+                    Ok(())
+                }
+            }
+        },
+        Commands::Doctor => run_doctor(&config, &oui_db, cli.format),
         Commands::Interfaces => {
             let storage = StorageEngine::open(&config.storage.database_path)?;
             let interfaces = discover_interfaces(&oui_db)?;
@@ -642,6 +708,11 @@ pub async fn run(cli: Cli) -> Result<()> {
                             .append(true)
                             .open(log_path)?;
                         file.write_all(rendered.as_bytes())?;
+                    }
+                    if let Some(ref webhook_url) = watch_args.webhook_url {
+                        if let Err(err) = send_webhook_alerts(webhook_url, &cycle_alerts).await {
+                            warn!(error = %err, "failed to deliver webhook alert notification");
+                        }
                     }
                 }
 
@@ -1224,4 +1295,168 @@ fn run_benchmarks(iterations: usize, format: OutputFormat) -> Result<()> {
     ];
 
     output::render_bench_results(&metrics, format)
+}
+
+#[derive(Debug, serde::Serialize)]
+struct DoctorCheck {
+    component: String,
+    status: &'static str,
+    detail: String,
+    hint: String,
+}
+
+fn find_in_path(binary: &str) -> Option<std::path::PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(binary);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn has_cap_net_raw() -> bool {
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        for line in status.lines() {
+            if let Some(hex) = line.strip_prefix("CapEff:") {
+                if let Ok(mask) = u64::from_str_radix(hex.trim(), 16) {
+                    // CAP_NET_RAW is bit 13 (1 << 13).
+                    return (mask & (1u64 << 13)) != 0;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn run_doctor(config: &NetSpecterConfig, oui_db: &OuiDatabase, format: OutputFormat) -> Result<()> {
+    let mut checks = Vec::new();
+
+    // 1. OS / Kernel
+    let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| std::env::consts::OS.to_string());
+    checks.push(DoctorCheck {
+        component: "Linux Kernel".to_string(),
+        status: "OK",
+        detail: kernel,
+        hint: "-".to_string(),
+    });
+
+    // 2. Capture Privileges (root or CAP_NET_RAW)
+    let cap_net_raw = has_cap_net_raw();
+    checks.push(DoctorCheck {
+        component: "Capture Privileges (CAP_NET_RAW)".to_string(),
+        status: if cap_net_raw { "OK" } else { "WARN" },
+        detail: if cap_net_raw {
+            "CAP_NET_RAW effective (live capture ready)".to_string()
+        } else {
+            "unprivileged user (PCAP replay & TCP connect work; live capture needs privilege)"
+                .to_string()
+        },
+        hint: if cap_net_raw {
+            "-".to_string()
+        } else {
+            "sudo setcap cap_net_raw,cap_net_admin=eip $(which netspecter)".to_string()
+        },
+    });
+
+    // 3. libpcap devices
+    match list_capture_devices() {
+        Ok(devs) => checks.push(DoctorCheck {
+            component: "libpcap Capture Devices".to_string(),
+            status: "OK",
+            detail: format!("{} device(s) visible", devs.len()),
+            hint: "-".to_string(),
+        }),
+        Err(err) => checks.push(DoctorCheck {
+            component: "libpcap Capture Devices".to_string(),
+            status: "WARN",
+            detail: err.to_string(),
+            hint: "Install libpcap0.8 / libpcap-dev or grant CAP_NET_RAW".to_string(),
+        }),
+    }
+
+    // 4. External Linux networking utilities
+    let tools = [
+        ("ip", "iproute2", "Interface, route & neighbor discovery"),
+        ("ping", "iputils-ping", "ICMP host liveness probes"),
+        ("iw", "iw", "Wi-Fi adapter & channel intelligence"),
+        ("traceroute", "traceroute", "Topology path discovery"),
+    ];
+    for (bin, pkg, purpose) in tools {
+        match find_in_path(bin) {
+            Some(path) => checks.push(DoctorCheck {
+                component: format!("Tool `{bin}`"),
+                status: "OK",
+                detail: format!("{} ({})", path.display(), purpose),
+                hint: "-".to_string(),
+            }),
+            None => checks.push(DoctorCheck {
+                component: format!("Tool `{bin}`"),
+                status: "WARN",
+                detail: format!("not found in PATH ({purpose})"),
+                hint: format!("sudo apt-get install -y {pkg}"),
+            }),
+        }
+    }
+
+    // 5. SQLite storage engine
+    match StorageEngine::open(&config.storage.database_path) {
+        Ok(storage) => {
+            let assets = storage
+                .list_assets(None, false)
+                .map(|a| a.len())
+                .unwrap_or(0);
+            let alerts = storage.list_alerts(None).map(|a| a.len()).unwrap_or(0);
+            checks.push(DoctorCheck {
+                component: "SQLite Storage".to_string(),
+                status: "OK",
+                detail: format!(
+                    "{} ({} hosts, {} alerts)",
+                    config.storage.database_path.display(),
+                    assets,
+                    alerts
+                ),
+                hint: "-".to_string(),
+            });
+        }
+        Err(err) => checks.push(DoctorCheck {
+            component: "SQLite Storage".to_string(),
+            status: "WARN",
+            detail: err.to_string(),
+            hint: "Check write permissions on database directory".to_string(),
+        }),
+    }
+
+    // 6. OUI Vendor Database
+    checks.push(DoctorCheck {
+        component: "OUI Vendor Database".to_string(),
+        status: "OK",
+        detail: format!("{} vendor prefixes loaded", oui_db.len()),
+        hint: if oui_db.len() < 1000 {
+            "Run `netspecter oui update` for full 35k+ IEEE database".to_string()
+        } else {
+            "-".to_string()
+        },
+    });
+
+    if format == OutputFormat::Json {
+        return output::print_json(&checks);
+    }
+
+    let mut table = comfy_table::Table::new();
+    table.load_preset(comfy_table::presets::UTF8_FULL_CONDENSED);
+    table.set_header(vec!["Component", "Status", "Details", "Hint"]);
+    for c in &checks {
+        table.add_row(vec![
+            c.component.as_str(),
+            c.status,
+            c.detail.as_str(),
+            c.hint.as_str(),
+        ]);
+    }
+    println!("{table}");
+    Ok(())
 }

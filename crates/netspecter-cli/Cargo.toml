@@ -29,6 +29,7 @@ netspecter-topology = { path = "../netspecter-topology" }
 netspecter-tui = { path = "../netspecter-tui" }
 netspecter-web = { path = "../netspecter-web" }
 netspecter-wifi = { path = "../netspecter-wifi" }
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

@@ -132,8 +132,34 @@ pub enum Commands {
         cidr: String,
     },
 
+    /// Manage the IEEE OUI MAC-vendor database (`update`).
+    Oui(OuiArgs),
+
+    /// Run self-diagnostics checking Linux tools, libpcap, privileges, SQLite, and OUI database.
+    Doctor,
+
     /// Configuration utilities.
     Config(ConfigArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct OuiArgs {
+    #[command(subcommand)]
+    pub command: OuiCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum OuiCommand {
+    /// Download and verify the official IEEE OUI database (`oui.txt`).
+    Update {
+        /// Destination file path for the downloaded OUI database.
+        #[arg(short, long, default_value = "oui.txt")]
+        output: PathBuf,
+
+        /// Source URL for the IEEE OUI text file.
+        #[arg(long, default_value = "https://standards-oui.ieee.org/oui/oui.txt")]
+        url: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -183,6 +209,10 @@ pub struct WatchArgs {
     /// Format for SIEM/Syslog alert output.
     #[arg(long, value_enum, default_value_t = SiemFormatArg::Ecs)]
     pub siem_format: SiemFormatArg,
+
+    /// Optional Discord, Slack, or generic JSON webhook URL for real-time alert notifications.
+    #[arg(long, env = "NETSPECTER_WEBHOOK_URL")]
+    pub webhook_url: Option<String>,
 
     /// Number of watch cycles (`0` = run indefinitely until Ctrl+C).
     #[arg(short = 'n', long, default_value_t = 0)]

@@ -27,12 +27,12 @@ Ferramenta profissional de **Network Intelligence, Descoberta, Análise de Proto
 | `crates/netspecter-flow` | Rastreamento bidirecional de fluxos TCP/UDP, Top Talkers/Protocols/Ports, detecção de anomalias TCP (retransmissões, fora de ordem, resets, conexões longas e volume) e monitoramento em tempo real de banda (`/proc/net/dev`) e sockets ativos (`/proc/net/{tcp,udp}`). |
 | `crates/netspecter-topology` | Construtor de grafos distinguindo `PhysicalTopology`, `LogicalTopology` e `ObservedCommunicationTopology` com escore de confiança, descoberta de caminho por Traceroute e exportação **Graphviz DOT** e **JSON**. |
 | `crates/netspecter-wifi` | Inteligência Wi-Fi em Linux: detecção de adaptadores e capacidades (*monitor mode* e 6 GHz sem desconectar a interface ativa), parser de `iw scan`, mapeamento de canais 2.4/5/6 GHz, detecção de sobreposição e congestionamento. |
-| `crates/netspecter-detect` | Engine de detecção com regras configuráveis (embutidas ou via TOML externo), detecção de **Baseline & Drift** (novos hosts, troca de MAC, novos serviços e drift de versão), sistema de plugins (JSON via stdin/stdout) e exportação **SIEM** (`ECS`, `CEF`, `NDJSON`, `Syslog RFC 5424`). |
+| `crates/netspecter-detect` | Engine de detecção com regras configuráveis (embutidas ou via TOML externo), detecção de **Baseline & Drift** (novos hosts, troca de MAC, novos serviços e drift de versão), sistema de plugins (JSON via stdin/stdout), notificações em tempo real via **Webhooks** (Discord/Slack/JSON) e exportação **SIEM** (`ECS`, `CEF`, `NDJSON`, `Syslog RFC 5424`). |
 | `crates/netspecter-report` | Geração de relatórios estruturados em **JSON**, **CSV**, **Markdown**, **HTML** e **DOT**. |
 | `crates/netspecter-storage` | Persistência em SQLite (`rusqlite` embutido, modo WAL, foreign keys), migrations versionadas, histórico de mudanças (`network_events`), trilha de auditoria (`audit_logs`) e retenção configurável. |
 | `crates/netspecter-tui` | Interface interativa em terminal com **Ratatui** contendo **12 views**, busca ao vivo e gráfico sparkline de banda. |
-| `crates/netspecter-web` | Servidor **Axum** com REST API (`/api/*`), autenticação opcional via `Bearer` token e Dashboard Web dark-mode 100% offline. |
-| `crates/netspecter-cli` | Binário `netspecter` com banner ASCII estilo Kali (`--no-banner`), saída `table`/`json`, autocompletar nativo e benchmarks integrados. |
+| `crates/netspecter-web` | Servidor **Axum** com REST API (`/api/*`), WebSocket ao vivo (`/ws/live`), métricas **Prometheus** (`/metrics`), autenticação opcional via `Bearer` token e Dashboard Web dark-mode 100% offline. |
+| `crates/netspecter-cli` | Binário `netspecter` com banner ASCII estilo Kali (`--no-banner`), diagnóstico `doctor`, atualização OUI IEEE (`oui update`), saída `table`/`json`, autocompletar nativo e benchmarks integrados. |
 
 ---
 
@@ -51,7 +51,7 @@ sudo setcap cap_net_raw,cap_net_admin=eip ./target/release/netspecter
 
 ---
 
-## Compilação, Testes e Empacotamento `.deb`
+## Compilação, Testes, `.deb` e Docker
 
 ```bash
 # Verificações de qualidade e testes
@@ -65,13 +65,22 @@ cargo build --release
 # Gerar pacote .deb instalável (Kali / Debian / Ubuntu / Parrot)
 bash packaging/build-deb.sh
 sudo dpkg -i target/deb/netspecter_0.1.0_amd64.deb
+
+# Subir Dashboard Web + Prometheus /metrics via Docker Compose
+docker compose up -d --build
 ```
+
+Para coletar métricas no **Prometheus / Grafana**, consulte o exemplo em [`deploy/prometheus.yml.example`](deploy/prometheus.yml.example) apontando para `GET /metrics`. Para expor com HTTPS automático na VPS, utilize [`deploy/Caddyfile.example`](deploy/Caddyfile.example) e [`deploy/netspecter.service`](deploy/netspecter.service).
 
 ---
 
 ## Referência de Comandos CLI
 
 ```bash
+# Autodiagnóstico do ambiente e atualização da base IEEE OUI
+netspecter doctor
+netspecter oui update -o oui.txt
+
 # Interfaces locais e cálculo de CIDR
 netspecter interfaces
 netspecter cidr 192.168.1.0/24
@@ -115,14 +124,14 @@ netspecter wifi access-points --adapters
 netspecter wifi scan --cached
 netspecter wifi channels
 
-# Detecção de anomalias, Baseline Drift, Watch Mode, SIEM e Relatórios
+# Detecção de anomalias, Baseline Drift, Watch Mode (SIEM + Webhooks) e Relatórios
 netspecter alerts --evaluate --rules config/rules.example.toml --plugin-dir ~/.config/netspecter/plugins
 netspecter baseline save --name prod-lab -o baseline.json
 netspecter baseline diff baseline.json --emit-alerts
 netspecter siem --siem-format ecs -o alerts.ecs.ndjson
 netspecter siem --siem-format cef
 netspecter siem --siem-format syslog
-netspecter watch --interval-secs 60 --baseline baseline.json --siem-log watch.ecs.ndjson
+netspecter watch --interval-secs 60 --baseline baseline.json --siem-log watch.ecs.ndjson --webhook-url "https://discord.com/api/webhooks/..."
 netspecter report --report-format html -o relatorio.html
 netspecter report --report-format markdown -o relatorio.md
 
@@ -131,7 +140,7 @@ netspecter audit --limit 25
 netspecter bench --iterations 10000
 netspecter completions bash > ~/.local/share/bash-completion/completions/netspecter
 
-# TUI interativa (12 abas) e Dashboard Web
+# TUI interativa (12 abas) e Dashboard Web (+ /ws/live e /metrics)
 netspecter tui
 netspecter web --bind 127.0.0.1:8080
 netspecter web --bind 0.0.0.0:8080 --api-token "troque-por-um-token-forte"

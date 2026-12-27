@@ -50,6 +50,7 @@ pub fn build_router(config: &WebServerConfig, oui_db: OuiDatabase) -> Router {
     Router::new()
         .route("/", get(serve_dashboard))
         .route("/ws/live", get(ws_live_handler))
+        .route("/metrics", get(api_metrics))
         .route("/api/overview", get(api_overview))
         .route("/api/assets", get(api_assets))
         .route("/api/services", get(api_services))
@@ -336,17 +337,160 @@ async fn api_audit(
     Ok(Json(events))
 }
 
+async fn api_metrics(
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> std::result::Result<impl IntoResponse, StatusCode> {
+    check_auth(&headers, &state)?;
+    let body = render_prometheus_metrics(&state);
+    Ok((
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "text/plain; version=0.0.4; charset=utf-8",
+        )],
+        body,
+    ))
+}
+
+/// Renders live NetSpecter metrics in Prometheus / OpenMetrics text exposition format.
+#[must_use]
+fn render_prometheus_metrics(state: &AppState) -> String {
+    let storage = StorageEngine::open(&state.db_path).ok();
+    let interfaces = discover_interfaces(&state.oui_db).unwrap_or_default();
+    let connections = read_active_connections().unwrap_or_default();
+    let counters = read_interface_counters().unwrap_or_default();
+    let assets = storage
+        .as_ref()
+        .and_then(|s| s.list_assets(None, false).ok())
+        .unwrap_or_default();
+    let services = storage
+        .as_ref()
+        .and_then(|s| s.list_all_services().ok())
+        .unwrap_or_default();
+    let alerts = storage
+        .as_ref()
+        .and_then(|s| s.list_alerts(None).ok())
+        .unwrap_or_default();
+    let topology = storage
+        .as_ref()
+        .and_then(|s| s.load_topology_graph().ok())
+        .unwrap_or_default();
+
+    let active_hosts = assets
+        .iter()
+        .filter(|a| a.status == AssetStatus::Active)
+        .count();
+
+    let mut out = String::new();
+    out.push_str("# HELP netspecter_interfaces_total Total local network interfaces\n");
+    out.push_str("# TYPE netspecter_interfaces_total gauge\n");
+    out.push_str(&format!(
+        "netspecter_interfaces_total {}\n",
+        interfaces.len()
+    ));
+
+    out.push_str("# HELP netspecter_hosts_total Total discovered hosts in inventory\n");
+    out.push_str("# TYPE netspecter_hosts_total gauge\n");
+    out.push_str(&format!("netspecter_hosts_total {}\n", assets.len()));
+
+    out.push_str("# HELP netspecter_hosts_active Active hosts in inventory\n");
+    out.push_str("# TYPE netspecter_hosts_active gauge\n");
+    out.push_str(&format!("netspecter_hosts_active {active_hosts}\n"));
+
+    out.push_str("# HELP netspecter_services_total Open fingerprinted services\n");
+    out.push_str("# TYPE netspecter_services_total gauge\n");
+    out.push_str(&format!("netspecter_services_total {}\n", services.len()));
+
+    out.push_str("# HELP netspecter_active_sockets_total Active OS TCP/UDP sockets\n");
+    out.push_str("# TYPE netspecter_active_sockets_total gauge\n");
+    out.push_str(&format!(
+        "netspecter_active_sockets_total {}\n",
+        connections.len()
+    ));
+
+    out.push_str("# HELP netspecter_topology_nodes_total Topology graph nodes\n");
+    out.push_str("# TYPE netspecter_topology_nodes_total gauge\n");
+    out.push_str(&format!(
+        "netspecter_topology_nodes_total {}\n",
+        topology.nodes.len()
+    ));
+
+    out.push_str("# HELP netspecter_topology_edges_total Topology graph edges\n");
+    out.push_str("# TYPE netspecter_topology_edges_total gauge\n");
+    out.push_str(&format!(
+        "netspecter_topology_edges_total {}\n",
+        topology.edges.len()
+    ));
+
+    out.push_str("# HELP netspecter_alerts_total Security alerts by severity\n");
+    out.push_str("# TYPE netspecter_alerts_total gauge\n");
+    for sev in [
+        AlertSeverity::Informational,
+        AlertSeverity::Low,
+        AlertSeverity::Medium,
+        AlertSeverity::High,
+        AlertSeverity::Critical,
+    ] {
+        let count = alerts.iter().filter(|a| a.severity == sev).count();
+        let label = sev.to_string().to_ascii_lowercase();
+        out.push_str(&format!(
+            "netspecter_alerts_total{{severity=\"{label}\"}} {count}\n"
+        ));
+    }
+
+    out.push_str("# HELP netspecter_interface_rx_bytes_total Cumulative RX bytes per interface\n");
+    out.push_str("# TYPE netspecter_interface_rx_bytes_total counter\n");
+    for c in &counters {
+        out.push_str(&format!(
+            "netspecter_interface_rx_bytes_total{{interface=\"{}\"}} {}\n",
+            c.interface, c.rx_bytes
+        ));
+    }
+
+    out.push_str("# HELP netspecter_interface_tx_bytes_total Cumulative TX bytes per interface\n");
+    out.push_str("# TYPE netspecter_interface_tx_bytes_total counter\n");
+    for c in &counters {
+        out.push_str(&format!(
+            "netspecter_interface_tx_bytes_total{{interface=\"{}\"}} {}\n",
+            c.interface, c.tx_bytes
+        ));
+    }
+
+    out.push_str(
+        "# HELP netspecter_interface_errors_drops_total Cumulative RX/TX errors and drops\n",
+    );
+    out.push_str("# TYPE netspecter_interface_errors_drops_total counter\n");
+    for c in &counters {
+        let errs = c.rx_errors + c.rx_drops + c.tx_errors + c.tx_drops;
+        out.push_str(&format!(
+            "netspecter_interface_errors_drops_total{{interface=\"{}\"}} {errs}\n",
+            c.interface
+        ));
+    }
+
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn builds_web_router_cleanly() {
+    fn builds_web_router_and_renders_prometheus_metrics() {
         let cfg = WebServerConfig {
             bind_addr: "127.0.0.1:0".parse().unwrap(),
-            database_path: PathBuf::from("test.db"),
+            database_path: PathBuf::from(":memory:"),
             api_token: Some("secret-token".to_string()),
         };
         let _router = build_router(&cfg, OuiDatabase::default());
+
+        let state = AppState {
+            db_path: PathBuf::from(":memory:"),
+            api_token: None,
+            oui_db: Arc::new(OuiDatabase::default()),
+        };
+        let prom = render_prometheus_metrics(&state);
+        assert!(prom.contains("netspecter_interfaces_total"));
+        assert!(prom.contains("netspecter_alerts_total{severity=\"high\"}"));
     }
 }
