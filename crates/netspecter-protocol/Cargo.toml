@@ -11,3 +11,4 @@ chrono.workspace = true
 md5.workspace = true
 netspecter-core = { path = "../netspecter-core" }
 serde.workspace = true
+sha2.workspace = true

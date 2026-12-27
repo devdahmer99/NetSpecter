@@ -12,4 +12,5 @@ netspecter-core = { path = "../netspecter-core" }
 netspecter-flow = { path = "../netspecter-flow" }
 netspecter-protocol = { path = "../netspecter-protocol" }
 serde.workspace = true
+serde_json.workspace = true
 uuid.workspace = true

@@ -953,6 +953,52 @@ impl StorageEngine {
         Ok(out)
     }
 
+    /// Lists recorded [`AuditEvent`] entries ordered newest first.
+    pub fn list_audit_events(
+        &self,
+        action_filter: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<AuditEvent>> {
+        let mut sql = String::from(
+            "SELECT id, timestamp, action, target, outcome, details FROM audit_logs WHERE 1=1",
+        );
+        let mut binds: Vec<String> = Vec::new();
+        if let Some(act) = action_filter {
+            sql.push_str(" AND action LIKE ?");
+            binds.push(format!("%{act}%"));
+        }
+        sql.push_str(" ORDER BY timestamp DESC LIMIT ");
+        sql.push_str(&limit.max(1).to_string());
+
+        let mut stmt = self
+            .conn
+            .prepare(&sql)
+            .map_err(|e| NetSpecterError::Storage(e.to_string()))?;
+
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(binds.iter()), |row| {
+                let id_str: String = row.get(0)?;
+                let ts_str: String = row.get(1)?;
+                Ok(AuditEvent {
+                    id: Uuid::parse_str(&id_str).unwrap_or_else(|_| Uuid::new_v4()),
+                    timestamp: DateTime::parse_from_rfc3339(&ts_str)
+                        .map(|d| d.with_timezone(&Utc))
+                        .unwrap_or_else(|_| Utc::now()),
+                    action: row.get(2)?,
+                    target: row.get(3)?,
+                    outcome: row.get(4)?,
+                    details: row.get(5)?,
+                })
+            })
+            .map_err(|e| NetSpecterError::Storage(e.to_string()))?;
+
+        let mut events = Vec::new();
+        for row in rows {
+            events.push(row.map_err(|e| NetSpecterError::Storage(e.to_string()))?);
+        }
+        Ok(events)
+    }
+
     fn find_asset_by_ip(&self, ip: &str) -> Result<Option<NetworkAsset>> {
         self.conn
             .query_row(

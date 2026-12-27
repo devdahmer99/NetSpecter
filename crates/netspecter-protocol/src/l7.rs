@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use netspecter_core::Result;
+use sha2::{Digest, Sha256};
 
 use crate::packet::ProtocolLayer;
 
@@ -482,6 +483,7 @@ fn parse_tls_client_hello(hs: &[u8], rec_ver: &str) -> L7ParseResult {
     let mut ext_ids: Vec<u16> = Vec::new();
     let mut groups: Vec<u16> = Vec::new();
     let mut ec_formats: Vec<u8> = Vec::new();
+    let mut highest_supported_ver: u16 = client_ver_u16;
 
     if idx + 2 <= hs.len() {
         let exts_len = usize::from(u16::from_be_bytes([hs[idx], hs[idx + 1]]));
@@ -541,10 +543,26 @@ fn parse_tls_client_hello(hs: &[u8], rec_ver: &str) -> L7ParseResult {
                         p += plen;
                     }
                 }
+                // supported_versions (TLS 1.3 detection)
+                0x002b if !ext_data.is_empty() => {
+                    let vlen = usize::from(ext_data[0]);
+                    let end = (1 + vlen).min(ext_data.len());
+                    for chunk in ext_data[1..end].chunks_exact(2) {
+                        let v = u16::from_be_bytes([chunk[0], chunk[1]]);
+                        if !is_grease(v) && v > highest_supported_ver {
+                            highest_supported_ver = v;
+                        }
+                    }
+                }
                 _ => {}
             }
         }
     }
+
+    let effective_ver = format_tls_ver(
+        (highest_supported_ver >> 8) as u8,
+        (highest_supported_ver & 0xff) as u8,
+    );
 
     let ja3_raw = format!(
         "{},{},{},{},{}",
@@ -559,16 +577,24 @@ fn parse_tls_client_hello(hs: &[u8], rec_ver: &str) -> L7ParseResult {
             .join("-")
     );
     let ja3_hash = format!("{:x}", md5::compute(ja3_raw.as_bytes()));
+    let ja4_hash = compute_ja4(
+        highest_supported_ver,
+        sni.is_some(),
+        &ciphers,
+        &ext_ids,
+        &alpn,
+    );
 
     let summary = match &sni {
-        Some(host) => format!("ClientHello ({client_ver}, SNI={host}, JA3={ja3_hash})"),
-        None => format!("ClientHello ({client_ver}, JA3={ja3_hash})"),
+        Some(host) => format!("ClientHello ({effective_ver}, SNI={host}, JA4={ja4_hash})"),
+        None => format!("ClientHello ({effective_ver}, JA4={ja4_hash})"),
     };
 
     let mut layer = ProtocolLayer::new("TLS", summary);
     layer.field("handshake_type", "ClientHello");
     layer.field("record_version", rec_ver);
-    layer.field("tls_version", client_ver);
+    layer.field("tls_version", effective_ver);
+    layer.field("legacy_version", client_ver);
     layer.field("client_random", client_random_hex);
     layer.field("cipher_suites_count", ciphers.len().to_string());
     if let Some(host) = sni {
@@ -578,6 +604,7 @@ fn parse_tls_client_hello(hs: &[u8], rec_ver: &str) -> L7ParseResult {
         layer.field("alpn", alpn.join(", "));
     }
     layer.field("ja3", ja3_hash);
+    layer.field("ja4", ja4_hash);
 
     L7ParseResult {
         protocol_name: "TLS".to_string(),
@@ -783,4 +810,62 @@ fn join_u16(items: &[u16]) -> String {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("-")
+}
+
+/// Computes a JA4 TLS client fingerprint (`t<ver><sni><cs_cnt><ext_cnt><alpn>_<ciphers_hash>_<exts_hash>`).
+fn compute_ja4(
+    tls_ver: u16,
+    has_sni: bool,
+    ciphers: &[u16],
+    ext_ids: &[u16],
+    alpn: &[String],
+) -> String {
+    let ver_code = match tls_ver {
+        0x0304 => "13",
+        0x0303 => "12",
+        0x0302 => "11",
+        0x0301 => "10",
+        _ => "00",
+    };
+    let sni_char = if has_sni { 'd' } else { 'i' };
+    let cs_count = ciphers.len().min(99);
+    let ext_count = ext_ids.len().min(99);
+    let alpn_code = match alpn.first().map(String::as_str) {
+        Some(first) if first.len() >= 2 => {
+            let bytes = first.as_bytes();
+            format!(
+                "{}{}",
+                char::from(bytes[0]),
+                char::from(bytes[bytes.len() - 1])
+            )
+        }
+        Some(first) if first.len() == 1 => format!("{first}0"),
+        _ => "00".to_string(),
+    };
+
+    let mut sorted_ciphers: Vec<u16> = ciphers.to_vec();
+    sorted_ciphers.sort_unstable();
+    let cs_hex: Vec<String> = sorted_ciphers.iter().map(|c| format!("{c:04x}")).collect();
+    let cs_hash = sha256_12(&cs_hex.join(","));
+
+    // JA4 excludes SNI (0x0000) and ALPN (0x0010) from the sorted extension hash
+    let mut sorted_exts: Vec<u16> = ext_ids
+        .iter()
+        .copied()
+        .filter(|e| *e != 0x0000 && *e != 0x0010)
+        .collect();
+    sorted_exts.sort_unstable();
+    let ext_hex: Vec<String> = sorted_exts.iter().map(|e| format!("{e:04x}")).collect();
+    let ext_hash = sha256_12(&ext_hex.join(","));
+
+    format!("t{ver_code}{sni_char}{cs_count:02}{ext_count:02}{alpn_code}_{cs_hash}_{ext_hash}")
+}
+
+fn sha256_12(input: &str) -> String {
+    if input.is_empty() {
+        return "000000000000".to_string();
+    }
+    let digest = Sha256::digest(input.as_bytes());
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    hex[..12].to_string()
 }

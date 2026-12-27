@@ -453,6 +453,10 @@ mod tests {
         );
         assert_eq!(tls_layer.fields.get("alpn").map(String::as_str), Some("h2"));
         assert!(tls_layer.fields.contains_key("ja3"));
+        assert!(tls_layer
+            .fields
+            .get("ja4")
+            .is_some_and(|v| v.starts_with("t12d0102h2_")));
     }
 
     #[test]

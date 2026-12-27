@@ -94,6 +94,15 @@ pub enum Commands {
     /// Launch the interactive 12-view Ratatui terminal interface.
     Tui,
 
+    /// Save authorized network baselines and detect inventory/service/MAC drift.
+    Baseline(BaselineArgs),
+
+    /// Inspect the tamper-evident SQLite audit log of NetSpecter actions.
+    Audit(AuditArgs),
+
+    /// Run built-in performance benchmarks (packet decoding, flow tracking, SQLite throughput).
+    Bench(BenchArgs),
+
     /// Inspect CIDR subnet math (network, netmask, broadcast, host bounds, scope status).
     Cidr {
         /// CIDR block in `<ip>/<prefix>` notation (e.g., `192.168.1.0/24` or `fd00::/64`).
@@ -102,6 +111,54 @@ pub enum Commands {
 
     /// Configuration utilities.
     Config(ConfigArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct BaselineArgs {
+    #[command(subcommand)]
+    pub command: BaselineCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum BaselineCommand {
+    /// Save the current SQLite assets and services as an authorized JSON baseline snapshot.
+    Save {
+        /// Logical name for this baseline snapshot.
+        #[arg(long, default_value = "default-baseline")]
+        name: String,
+
+        /// Destination JSON file path.
+        #[arg(short, long, default_value = "baseline.json")]
+        output: PathBuf,
+    },
+
+    /// Compare the current SQLite inventory against a saved baseline to detect drift.
+    Diff {
+        /// Path to the saved baseline JSON file.
+        file: PathBuf,
+
+        /// Persist all detected drift indicators as SecurityAlerts in SQLite.
+        #[arg(long)]
+        emit_alerts: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct AuditArgs {
+    /// Filter audit log entries by action substring (e.g., `scan`, `discovery`, `baseline`).
+    #[arg(long)]
+    pub action: Option<String>,
+
+    /// Maximum number of recent audit log entries to display.
+    #[arg(short = 'n', long, default_value_t = 50)]
+    pub limit: usize,
+}
+
+#[derive(Debug, Args)]
+pub struct BenchArgs {
+    /// Number of synthetic packets/operations per benchmark stage.
+    #[arg(short = 'n', long, default_value_t = 10_000)]
+    pub iterations: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -416,6 +473,24 @@ pub enum AnalyzeCommand {
         /// Number of top talkers/protocols/ports to include in the analytics summary.
         #[arg(long, default_value_t = 10)]
         top: usize,
+    },
+
+    /// Reassemble and follow bidirectional TCP streams from a `.pcap` or `.pcapng` file.
+    Stream {
+        /// Path to the `.pcap` or `.pcapng` file.
+        file: PathBuf,
+
+        /// Optional BPF filter applied during replay.
+        #[arg(short = 'f', long)]
+        filter: Option<String>,
+
+        /// Specific 0-based TCP stream index to display (displays all streams if omitted).
+        #[arg(long)]
+        stream_index: Option<usize>,
+
+        /// Also render Hex/ASCII dump for each chunk.
+        #[arg(long)]
+        hex: bool,
     },
 }
 

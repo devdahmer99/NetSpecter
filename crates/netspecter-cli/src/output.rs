@@ -765,6 +765,156 @@ pub fn render_alerts(
     Ok(())
 }
 
+/// Prints baseline drift diff report as tables or JSON.
+pub fn render_baseline_diff(
+    diff: &netspecter_detect::BaselineDiff,
+    format: OutputFormat,
+) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(diff);
+    }
+
+    if diff.is_clean() {
+        println!(
+            "Baseline '{}' is CLEAN — zero host, MAC, or service drift detected.",
+            diff.baseline_name
+        );
+        return Ok(());
+    }
+
+    let mut table = new_table();
+    table.set_header(["Drift Category", "Target", "Details"]);
+
+    for h in &diff.new_hosts {
+        table.add_row([
+            "NEW HOST".to_string(),
+            h.ip_address.to_string(),
+            format!(
+                "mac={}, vendor={}, segment={}",
+                h.mac_address.as_deref().unwrap_or("-"),
+                h.vendor.as_deref().unwrap_or("-"),
+                h.network_segment
+            ),
+        ]);
+    }
+    for h in &diff.missing_hosts {
+        table.add_row([
+            "MISSING HOST".to_string(),
+            h.ip_address.to_string(),
+            format!("segment={}", h.network_segment),
+        ]);
+    }
+    for m in &diff.mac_changes {
+        table.add_row([
+            "MAC CHANGED".to_string(),
+            m.ip_address.to_string(),
+            format!(
+                "{} -> {}",
+                m.baseline_mac.as_deref().unwrap_or("-"),
+                m.current_mac.as_deref().unwrap_or("-")
+            ),
+        ]);
+    }
+    for s in &diff.new_services {
+        table.add_row([
+            "NEW SERVICE".to_string(),
+            format!("{}:{}/{}", s.ip_address, s.port, s.protocol),
+            format!(
+                "{} ({} {})",
+                s.service_name,
+                s.product.as_deref().unwrap_or("-"),
+                s.version.as_deref().unwrap_or("")
+            ),
+        ]);
+    }
+    for s in &diff.closed_services {
+        table.add_row([
+            "CLOSED SERVICE".to_string(),
+            format!("{}:{}/{}", s.ip_address, s.port, s.protocol),
+            s.service_name.clone(),
+        ]);
+    }
+    for v in &diff.service_version_changes {
+        table.add_row([
+            "VERSION DRIFT".to_string(),
+            format!("{}:{}/{}", v.ip_address, v.port, v.protocol),
+            format!("{} -> {}", v.baseline_fingerprint, v.current_fingerprint),
+        ]);
+    }
+
+    println!("{table}");
+    println!(
+        "Drift Summary [{}]: new_hosts={} | missing={} | mac_changes={} | new_svcs={} | closed_svcs={} | ver_drift={}",
+        diff.baseline_name,
+        diff.new_hosts.len(),
+        diff.missing_hosts.len(),
+        diff.mac_changes.len(),
+        diff.new_services.len(),
+        diff.closed_services.len(),
+        diff.service_version_changes.len()
+    );
+    Ok(())
+}
+
+/// Prints audit log entries.
+pub fn render_audit_events(
+    events: &[netspecter_core::AuditEvent],
+    format: OutputFormat,
+) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(&events);
+    }
+
+    let mut table = new_table();
+    table.set_header(["Timestamp", "Action", "Target", "Outcome", "Details"]);
+    for ev in events {
+        table.add_row([
+            ev.timestamp.format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+            ev.action.clone(),
+            ev.target.clone(),
+            ev.outcome.clone(),
+            ev.details.clone().unwrap_or_else(|| "-".to_string()),
+        ]);
+    }
+    println!("{table}");
+    println!("Audit entries: {}", events.len());
+    Ok(())
+}
+
+/// Benchmark stage result row.
+#[derive(serde::Serialize)]
+pub struct BenchMetric {
+    pub benchmark: String,
+    pub operations: usize,
+    pub elapsed_ms: f64,
+    pub ops_per_sec: f64,
+}
+
+/// Prints performance benchmark results.
+pub fn render_bench_results(metrics: &[BenchMetric], format: OutputFormat) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(&metrics);
+    }
+
+    let mut table = new_table();
+    table.set_header([
+        "Benchmark Stage",
+        "Operations",
+        "Elapsed (ms)",
+        "Throughput (ops/s)",
+    ]);
+    for m in metrics {
+        table.add_row([
+            m.benchmark.clone(),
+            m.operations.to_string(),
+            format!("{:.2}", m.elapsed_ms),
+            format!("{:.0}", m.ops_per_sec),
+        ]);
+    }
+    println!("{table}");
+    Ok(())
+}
+
 fn new_table() -> Table {
     let mut table = Table::new();
     table

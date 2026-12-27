@@ -84,10 +84,17 @@ netspecter wifi access-points --adapters
 netspecter wifi scan --cached
 netspecter wifi channels
 
-# Detection & Reporting
+# Detection, Baseline Drift & Reporting
 netspecter alerts --evaluate --min-severity low
+netspecter baseline save --name prod-lab -o baseline.json
+netspecter baseline diff baseline.json --emit-alerts
 netspecter report --report-format html -o report.html
 netspecter report --report-format markdown -o report.md
+
+# TCP Stream Reassembly, Audit Trail & Benchmarks
+netspecter analyze stream lab.pcap --stream-index 0 --hex
+netspecter audit --limit 25
+netspecter bench --iterations 10000
 
 # Interactive 12-View TUI
 netspecter tui

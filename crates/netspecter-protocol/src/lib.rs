@@ -12,7 +12,9 @@ pub mod l3;
 pub mod l4;
 pub mod l7;
 pub mod packet;
+pub mod stream;
 
 pub use decoder::{decode_packet, format_hex_ascii, format_packet_tree, PacketFilter};
 pub use l7::TlsKeyLogStore;
 pub use packet::{DecodedPacket, LinkLayerType, PayloadMetadata, ProtocolLayer};
+pub use stream::{ReassembledStream, StreamChunk, StreamDirection, TcpStreamReassembler};

@@ -9,7 +9,7 @@ use netspecter_capture::{
     PcapFileProvider,
 };
 use netspecter_core::{AssetStatus, AuditEvent, CidrBlock, NetSpecterConfig, OuiDatabase};
-use netspecter_detect::DetectionEngine;
+use netspecter_detect::{DetectionEngine, NetworkBaseline};
 use netspecter_discovery::{
     discover_interfaces, discover_local_networks, discover_neighbors, discover_routes,
     discover_subnet,
@@ -17,7 +17,9 @@ use netspecter_discovery::{
 use netspecter_flow::{
     compute_bandwidth_rates, read_active_connections, read_interface_counters, FlowEngine,
 };
-use netspecter_protocol::PacketFilter;
+use netspecter_protocol::{
+    decode_packet, format_hex_ascii, LinkLayerType, PacketFilter, TcpStreamReassembler,
+};
 use netspecter_report::{render_report, NetSpecterReport, ReportedService};
 use netspecter_scanner::{parse_port_spec, ScanOptions, ScannerEngine};
 use netspecter_storage::{AssetUpsertOutcome, StorageEngine};
@@ -26,8 +28,9 @@ use netspecter_wifi::{analyze_channels, discover_wifi_interfaces, scan_wifi_netw
 use tracing::info;
 
 use crate::cli::{
-    AnalyzeCommand, Cli, Commands, ConfigCommand, DiscoveryCommand, MonitorCommand, OutputFormat,
-    ScanCommand, ScanCommonOpts, TopologyCommand, TopologyExportFormat, WifiCommand,
+    AnalyzeCommand, BaselineCommand, Cli, Commands, ConfigCommand, DiscoveryCommand,
+    MonitorCommand, OutputFormat, ScanCommand, ScanCommonOpts, TopologyCommand,
+    TopologyExportFormat, WifiCommand,
 };
 use crate::output;
 
@@ -236,6 +239,45 @@ pub async fn run(cli: Cli) -> Result<()> {
                     )),
                 ))?;
                 output::render_flows_report(&flows, &analytics, cli.format)
+            }
+            AnalyzeCommand::Stream {
+                file,
+                filter,
+                stream_index,
+                hex,
+            } => {
+                let provider = PcapFileProvider::open(&file, filter.as_deref())?;
+                let mut reassembler = TcpStreamReassembler::new();
+                run_capture_pipeline(provider, true, None, None, 512, |pkt| {
+                    reassembler.ingest(&pkt);
+                    Ok(())
+                })
+                .await?;
+
+                let mut streams = reassembler.into_streams();
+                if let Some(idx) = stream_index {
+                    streams.retain(|s| s.stream_index == idx);
+                }
+
+                if cli.format == OutputFormat::Json {
+                    return output::print_json(&streams);
+                }
+
+                if streams.is_empty() {
+                    println!("No TCP streams matched in '{}'.", file.display());
+                    return Ok(());
+                }
+
+                for stream in &streams {
+                    print!("{}", stream.render_text());
+                    if hex && !stream.is_encrypted {
+                        for chunk in &stream.chunks {
+                            println!("--- Hex (seq={}) ---", chunk.seq);
+                            print!("{}", format_hex_ascii(&chunk.data));
+                        }
+                    }
+                }
+                Ok(())
             }
         },
         Commands::Monitor(mon_args) => match mon_args.command {
@@ -490,6 +532,67 @@ pub async fn run(cli: Cli) -> Result<()> {
             netspecter_tui::run_tui(config, &storage, &oui_db)?;
             Ok(())
         }
+        Commands::Baseline(base_args) => {
+            let storage = StorageEngine::open(&config.storage.database_path)?;
+            match base_args.command {
+                BaselineCommand::Save { name, output } => {
+                    let assets = storage.list_assets(None, false)?;
+                    let services = storage.list_all_services()?;
+                    let baseline = NetworkBaseline::capture(&name, &assets, &services);
+                    baseline.save_to_file(&output)?;
+                    storage.record_audit_event(&AuditEvent::new(
+                        "baseline.save",
+                        output.display().to_string(),
+                        "ok",
+                        Some(format!(
+                            "name={}, hosts={}, services={}",
+                            name,
+                            baseline.hosts.len(),
+                            baseline.services.len()
+                        )),
+                    ))?;
+                    println!(
+                        "Saved baseline '{}' ({} hosts, {} services) to {}",
+                        name,
+                        baseline.hosts.len(),
+                        baseline.services.len(),
+                        output.display()
+                    );
+                    Ok(())
+                }
+                BaselineCommand::Diff { file, emit_alerts } => {
+                    let baseline = NetworkBaseline::load_from_file(&file)?;
+                    let assets = storage.list_assets(None, false)?;
+                    let services = storage.list_all_services()?;
+                    let diff = baseline.diff(&assets, &services);
+
+                    if emit_alerts {
+                        for alert in diff.to_alerts() {
+                            storage.insert_alert(&alert)?;
+                        }
+                    }
+                    storage.record_audit_event(&AuditEvent::new(
+                        "baseline.diff",
+                        file.display().to_string(),
+                        if diff.is_clean() { "clean" } else { "drift" },
+                        Some(format!(
+                            "new_hosts={}, mac_changes={}, new_services={}",
+                            diff.new_hosts.len(),
+                            diff.mac_changes.len(),
+                            diff.new_services.len()
+                        )),
+                    ))?;
+                    output::render_baseline_diff(&diff, cli.format)
+                }
+            }
+        }
+        Commands::Audit(audit_args) => {
+            let storage = StorageEngine::open(&config.storage.database_path)?;
+            let events =
+                storage.list_audit_events(audit_args.action.as_deref(), audit_args.limit)?;
+            output::render_audit_events(&events, cli.format)
+        }
+        Commands::Bench(bench_args) => run_benchmarks(bench_args.iterations, cli.format),
         Commands::Scan(scan_args) => {
             let storage = StorageEngine::open(&config.storage.database_path)?;
             let engine = ScannerEngine::new(&config);
@@ -789,4 +892,89 @@ fn build_scan_options(
     }
 
     Ok(scan_opts)
+}
+
+fn run_benchmarks(iterations: usize, format: OutputFormat) -> Result<()> {
+    use std::time::Instant;
+
+    let n = iterations.max(100);
+    let now = chrono::Utc::now();
+
+    // Synthetic Ethernet + IPv4 + TCP + HTTP frame
+    let http_payload =
+        b"GET /health HTTP/1.1\r\nHost: lab.internal\r\nUser-Agent: NetSpecter\r\n\r\n";
+    let ip_len = (20 + 20 + http_payload.len()) as u16;
+    let mut frame = vec![
+        0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, // dst
+        0x52, 0x54, 0x00, 0x11, 0x22, 0x33, // src
+        0x08, 0x00, // IPv4
+        0x45, 0x00,
+    ];
+    frame.extend_from_slice(&ip_len.to_be_bytes());
+    frame.extend_from_slice(&[0x00, 0x01, 0x40, 0x00, 64, 6, 0x00, 0x00]);
+    frame.extend_from_slice(&[192, 168, 1, 10, 192, 168, 1, 1]);
+    frame.extend_from_slice(&50000u16.to_be_bytes());
+    frame.extend_from_slice(&80u16.to_be_bytes());
+    frame.extend_from_slice(&100u32.to_be_bytes());
+    frame.extend_from_slice(&0u32.to_be_bytes());
+    frame.extend_from_slice(&[0x50, 0x18, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    frame.extend_from_slice(http_payload);
+
+    // 1. Packet Decoding Benchmark (L2 -> L7)
+    let t0 = Instant::now();
+    let mut sample_decoded = None;
+    for i in 0..n {
+        let pkt = decode_packet(
+            i as u64 + 1,
+            now,
+            &frame,
+            frame.len(),
+            LinkLayerType::Ethernet,
+        );
+        if i == 0 {
+            sample_decoded = Some(pkt);
+        }
+    }
+    let decode_secs = t0.elapsed().as_secs_f64().max(1e-6);
+
+    // 2. Flow Tracking Benchmark
+    let sample_pkt = sample_decoded.expect("sample decoded packet");
+    let mut flow_engine = FlowEngine::default();
+    let t1 = Instant::now();
+    for _ in 0..n {
+        flow_engine.ingest(&sample_pkt);
+    }
+    let flow_secs = t1.elapsed().as_secs_f64().max(1e-6);
+
+    // 3. SQLite Packet Metadata Storage Throughput (capped at 2000 for speed)
+    let db_ops = n.min(2000);
+    let mem_db = StorageEngine::open_in_memory()?;
+    let t2 = Instant::now();
+    for _ in 0..db_ops {
+        mem_db.insert_packet_metadata(&sample_pkt, Some("bench0"))?;
+    }
+    let db_secs = t2.elapsed().as_secs_f64().max(1e-6);
+
+    let metrics = vec![
+        output::BenchMetric {
+            benchmark: "Packet Decoding (L2-L7 HTTP)".to_string(),
+            operations: n,
+            elapsed_ms: decode_secs * 1000.0,
+            ops_per_sec: n as f64 / decode_secs,
+        },
+        output::BenchMetric {
+            benchmark: "Flow Engine Ingestion".to_string(),
+            operations: n,
+            elapsed_ms: flow_secs * 1000.0,
+            ops_per_sec: n as f64 / flow_secs,
+        },
+        output::BenchMetric {
+            benchmark: "SQLite Metadata Insert (in-memory)".to_string(),
+            operations: db_ops,
+            elapsed_ms: db_secs * 1000.0,
+            ops_per_sec: db_ops as f64 / db_secs,
+        },
+    ];
+
+    output::render_bench_results(&metrics, format)
 }
