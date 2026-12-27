@@ -427,6 +427,164 @@ fn format_endpoint(ip: Option<std::net::IpAddr>, port: Option<u16>, mac: Option<
     }
 }
 
+/// Prints reconstructed bidirectional flows and Top Talkers/Protocols/Ports analytics.
+pub fn render_flows_report(
+    flows: &[netspecter_flow::NetworkFlow],
+    analytics: &netspecter_flow::FlowAnalytics,
+    format: OutputFormat,
+) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(&serde_json::json!({
+            "flows": flows,
+            "analytics": analytics,
+        }));
+    }
+
+    let mut table = new_table();
+    table.set_header([
+        "Source",
+        "Destination",
+        "Proto",
+        "App",
+        "State",
+        "Pkts",
+        "Sent / Recv",
+        "Dur(ms)",
+        "Retx/RST",
+    ]);
+
+    for f in flows.iter().take(50) {
+        table.add_row([
+            format!("{}:{}", f.source_ip, f.source_port),
+            format!("{}:{}", f.destination_ip, f.destination_port),
+            f.protocol.clone(),
+            f.application_protocol
+                .clone()
+                .unwrap_or_else(|| "-".to_string()),
+            f.connection_state.to_string(),
+            f.packet_count.to_string(),
+            format!("{}B / {}B", f.bytes_sent, f.bytes_received),
+            f.duration_ms.to_string(),
+            format!("{}/{}", f.retransmissions, f.reset_count),
+        ]);
+    }
+    println!("{table}");
+
+    println!(
+        "Flow Summary: flows={} | packets={} | bytes={} | anomalies={}",
+        analytics.total_flows,
+        analytics.total_packets,
+        analytics.total_bytes,
+        analytics.anomalies.len()
+    );
+
+    if !analytics.top_talkers.is_empty() {
+        let top_t: Vec<String> = analytics
+            .top_talkers
+            .iter()
+            .take(5)
+            .map(|m| format!("{} ({}B)", m.key, m.bytes))
+            .collect();
+        println!("Top Talkers: {}", top_t.join(", "));
+    }
+    if !analytics.top_protocols.is_empty() {
+        let top_p: Vec<String> = analytics
+            .top_protocols
+            .iter()
+            .take(5)
+            .map(|m| format!("{} ({}B)", m.key, m.bytes))
+            .collect();
+        println!("Top Protocols: {}", top_p.join(", "));
+    }
+    Ok(())
+}
+
+/// Prints real-time interface bandwidth rates.
+pub fn render_bandwidth(
+    rates: &[netspecter_flow::InterfaceBandwidth],
+    format: OutputFormat,
+) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(&rates);
+    }
+
+    let mut table = new_table();
+    table.set_header([
+        "Interface",
+        "RX Rate",
+        "TX Rate",
+        "RX pps",
+        "TX pps",
+        "Total RX",
+        "Total TX",
+        "Err/Drop",
+    ]);
+
+    for r in rates {
+        table.add_row([
+            r.interface.clone(),
+            format_rate(r.rx_bytes_per_sec),
+            format_rate(r.tx_bytes_per_sec),
+            format!("{:.1}", r.rx_packets_per_sec),
+            format!("{:.1}", r.tx_packets_per_sec),
+            format_bytes(r.total_rx_bytes),
+            format_bytes(r.total_tx_bytes),
+            r.errors_and_drops.to_string(),
+        ]);
+    }
+
+    println!("{table}");
+    Ok(())
+}
+
+/// Prints active OS TCP/UDP connections.
+pub fn render_connections(
+    conns: &[netspecter_flow::ActiveConnection],
+    format: OutputFormat,
+) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(&conns);
+    }
+
+    let mut table = new_table();
+    table.set_header(["Protocol", "Local Address", "Remote Address", "State"]);
+
+    for c in conns {
+        table.add_row([
+            c.protocol.clone(),
+            format!("{}:{}", c.local_ip, c.local_port),
+            format!("{}:{}", c.remote_ip, c.remote_port),
+            c.state.clone(),
+        ]);
+    }
+
+    println!("{table}");
+    println!("Active sockets: {}", conns.len());
+    Ok(())
+}
+
+fn format_rate(bytes_per_sec: f64) -> String {
+    if bytes_per_sec >= 1_000_000.0 {
+        format!("{:.2} MB/s", bytes_per_sec / 1_000_000.0)
+    } else if bytes_per_sec >= 1_000.0 {
+        format!("{:.2} KB/s", bytes_per_sec / 1_000.0)
+    } else {
+        format!("{bytes_per_sec:.0} B/s")
+    }
+}
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes >= 1_000_000_000 {
+        format!("{:.2} GB", bytes as f64 / 1_000_000_000.0)
+    } else if bytes >= 1_000_000 {
+        format!("{:.2} MB", bytes as f64 / 1_000_000.0)
+    } else if bytes >= 1_000 {
+        format!("{:.2} KB", bytes as f64 / 1_000.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
 fn new_table() -> Table {
     let mut table = Table::new();
     table

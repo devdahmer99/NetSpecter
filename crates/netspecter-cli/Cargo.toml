@@ -18,6 +18,7 @@ comfy-table.workspace = true
 netspecter-capture = { path = "../netspecter-capture" }
 netspecter-core = { path = "../netspecter-core" }
 netspecter-discovery = { path = "../netspecter-discovery" }
+netspecter-flow = { path = "../netspecter-flow" }
 netspecter-protocol = { path = "../netspecter-protocol" }
 netspecter-scanner = { path = "../netspecter-scanner" }
 netspecter-storage = { path = "../netspecter-storage" }

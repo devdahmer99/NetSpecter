@@ -13,14 +13,17 @@ use netspecter_discovery::{
     discover_interfaces, discover_local_networks, discover_neighbors, discover_routes,
     discover_subnet,
 };
+use netspecter_flow::{
+    compute_bandwidth_rates, read_active_connections, read_interface_counters, FlowEngine,
+};
 use netspecter_protocol::PacketFilter;
 use netspecter_scanner::{parse_port_spec, ScanOptions, ScannerEngine};
 use netspecter_storage::{AssetUpsertOutcome, StorageEngine};
 use tracing::info;
 
 use crate::cli::{
-    AnalyzeCommand, Cli, Commands, ConfigCommand, DiscoveryCommand, OutputFormat, ScanCommand,
-    ScanCommonOpts,
+    AnalyzeCommand, Cli, Commands, ConfigCommand, DiscoveryCommand, MonitorCommand, OutputFormat,
+    ScanCommand, ScanCommonOpts,
 };
 use crate::output;
 
@@ -200,6 +203,104 @@ pub async fn run(cli: Cli) -> Result<()> {
                     bail!("packet #{id} not found in '{}'", file.display());
                 };
                 output::render_single_packet(&pkt, hex, cli.format)
+            }
+            AnalyzeCommand::Flows { file, filter, top } => {
+                let storage = StorageEngine::open(&config.storage.database_path)?;
+                let provider = PcapFileProvider::open(&file, filter.as_deref())?;
+                let mut flow_engine = FlowEngine::default();
+
+                run_capture_pipeline(provider, true, None, None, 512, |pkt| {
+                    flow_engine.ingest(&pkt);
+                    Ok(())
+                })
+                .await?;
+
+                let flows = flow_engine.flows();
+                for f in &flows {
+                    storage.upsert_flow(f)?;
+                }
+                let analytics = flow_engine.analytics(top);
+                storage.record_audit_event(&AuditEvent::new(
+                    "analyze.flows",
+                    file.display().to_string(),
+                    "ok",
+                    Some(format!(
+                        "flows={}, packets={}, anomalies={}",
+                        analytics.total_flows,
+                        analytics.total_packets,
+                        analytics.anomalies.len()
+                    )),
+                ))?;
+                output::render_flows_report(&flows, &analytics, cli.format)
+            }
+        },
+        Commands::Monitor(mon_args) => match mon_args.command {
+            MonitorCommand::Connections { protocol, state } => {
+                let mut conns = read_active_connections()?;
+                if let Some(ref proto_filter) = protocol {
+                    conns.retain(|c| c.protocol.eq_ignore_ascii_case(proto_filter));
+                }
+                if let Some(ref state_filter) = state {
+                    conns.retain(|c| c.state.eq_ignore_ascii_case(state_filter));
+                }
+                output::render_connections(&conns, cli.format)
+            }
+            MonitorCommand::Bandwidth {
+                interface,
+                interval_ms,
+                iterations,
+            } => {
+                let interval = Duration::from_millis(interval_ms.max(100));
+                let mut before = read_interface_counters()?;
+                for _ in 0..iterations.max(1) {
+                    tokio::time::sleep(interval).await;
+                    let after = read_interface_counters()?;
+                    let mut rates = compute_bandwidth_rates(&before, &after, interval);
+                    if let Some(ref iface_filter) = interface {
+                        rates.retain(|r| r.interface == *iface_filter);
+                    }
+                    output::render_bandwidth(&rates, cli.format)?;
+                    before = after;
+                }
+                Ok(())
+            }
+            MonitorCommand::Live {
+                interval_ms,
+                iterations,
+            } => {
+                let interval = Duration::from_millis(interval_ms.max(100));
+                let mut before = read_interface_counters()?;
+                for step in 0..iterations.max(1) {
+                    tokio::time::sleep(interval).await;
+                    let after = read_interface_counters()?;
+                    let rates = compute_bandwidth_rates(&before, &after, interval);
+                    let conns = read_active_connections()?;
+                    let established = conns.iter().filter(|c| c.state == "ESTABLISHED").count();
+                    let listening = conns.iter().filter(|c| c.state == "LISTEN").count();
+
+                    if cli.format == OutputFormat::Json {
+                        output::print_json(&serde_json::json!({
+                            "sample": step + 1,
+                            "timestamp": chrono::Utc::now(),
+                            "bandwidth": rates,
+                            "active_sockets": conns.len(),
+                            "established_connections": established,
+                            "listening_sockets": listening,
+                        }))?;
+                    } else {
+                        println!(
+                            "=== NetSpecter Live Monitor [sample {}/{}] | sockets={} (established={}, listen={}) ===",
+                            step + 1,
+                            iterations.max(1),
+                            conns.len(),
+                            established,
+                            listening
+                        );
+                        output::render_bandwidth(&rates, OutputFormat::Table)?;
+                    }
+                    before = after;
+                }
+                Ok(())
             }
         },
         Commands::Scan(scan_args) => {

@@ -1,0 +1,14 @@
+[package]
+name = "netspecter-flow"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Bidirectional TCP/UDP flow tracking, conversation analytics, anomaly metrics, and Linux live bandwidth/connection monitoring for NetSpecter"
+
+[dependencies]
+chrono.workspace = true
+netspecter-core = { path = "../netspecter-core" }
+netspecter-protocol = { path = "../netspecter-protocol" }
+serde.workspace = true
+uuid.workspace = true

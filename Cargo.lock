@@ -630,6 +630,7 @@ dependencies = [
  "netspecter-capture",
  "netspecter-core",
  "netspecter-discovery",
+ "netspecter-flow",
  "netspecter-protocol",
  "netspecter-scanner",
  "netspecter-storage",
@@ -665,6 +666,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "netspecter-flow"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "netspecter-core",
+ "netspecter-protocol",
+ "serde",
+ "uuid",
+]
+
+[[package]]
 name = "netspecter-protocol"
 version = "0.1.0"
 dependencies = [
@@ -692,6 +704,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "netspecter-core",
+ "netspecter-flow",
  "netspecter-protocol",
  "rusqlite",
  "serde_json",

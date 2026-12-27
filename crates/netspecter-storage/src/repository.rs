@@ -578,6 +578,44 @@ impl StorageEngine {
         Ok(())
     }
 
+    /// Persists or updates a [`netspecter_flow::NetworkFlow`] record in the `flows` table.
+    pub fn upsert_flow(&self, flow: &netspecter_flow::NetworkFlow) -> Result<()> {
+        self.conn
+            .execute(
+                r#"
+                INSERT INTO flows (
+                    id, src_ip, dst_ip, src_port, dst_port, protocol, app_protocol,
+                    first_seen, last_seen, bytes_sent, bytes_received, packet_count, connection_state
+                )
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                ON CONFLICT(id) DO UPDATE SET
+                    app_protocol = COALESCE(excluded.app_protocol, flows.app_protocol),
+                    last_seen = excluded.last_seen,
+                    bytes_sent = excluded.bytes_sent,
+                    bytes_received = excluded.bytes_received,
+                    packet_count = excluded.packet_count,
+                    connection_state = excluded.connection_state
+                "#,
+                params![
+                    flow.id.to_string(),
+                    flow.source_ip.to_string(),
+                    flow.destination_ip.to_string(),
+                    i64::from(flow.source_port),
+                    i64::from(flow.destination_port),
+                    flow.protocol,
+                    flow.application_protocol,
+                    flow.first_seen.to_rfc3339(),
+                    flow.last_seen.to_rfc3339(),
+                    i64::try_from(flow.bytes_sent).unwrap_or(i64::MAX),
+                    i64::try_from(flow.bytes_received).unwrap_or(i64::MAX),
+                    i64::try_from(flow.packet_count).unwrap_or(i64::MAX),
+                    flow.connection_state.to_string(),
+                ],
+            )
+            .map_err(|e| NetSpecterError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
     fn find_asset_by_ip(&self, ip: &str) -> Result<Option<NetworkAsset>> {
         self.conn
             .query_row(

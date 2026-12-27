@@ -76,6 +76,9 @@ pub enum Commands {
     /// Offline PCAP/PCAPNG analysis and deep packet inspection.
     Analyze(AnalyzeArgs),
 
+    /// Real-time interface bandwidth, active connections, and live host telemetry.
+    Monitor(MonitorArgs),
+
     /// Inspect CIDR subnet math (network, netmask, broadcast, host bounds, scope status).
     Cidr {
         /// CIDR block in `<ip>/<prefix>` notation (e.g., `192.168.1.0/24` or `fd00::/64`).
@@ -84,6 +87,52 @@ pub enum Commands {
 
     /// Configuration utilities.
     Config(ConfigArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct MonitorArgs {
+    #[command(subcommand)]
+    pub command: MonitorCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MonitorCommand {
+    /// Continuous live monitoring of interface throughput, active sockets, and health summary.
+    Live {
+        /// Sampling interval in milliseconds.
+        #[arg(long, default_value_t = 1000)]
+        interval_ms: u64,
+
+        /// Number of samples to print (defaults to 1 snapshot; use higher values for continuous polling).
+        #[arg(short = 'n', long, default_value_t = 1)]
+        iterations: u32,
+    },
+
+    /// Measure real-time RX/TX bandwidth (bytes/s and packets/s) per network interface.
+    Bandwidth {
+        /// Filter output to a specific interface name.
+        #[arg(short, long)]
+        interface: Option<String>,
+
+        /// Sampling interval in milliseconds.
+        #[arg(long, default_value_t = 1000)]
+        interval_ms: u64,
+
+        /// Number of sampling intervals.
+        #[arg(short = 'n', long, default_value_t = 1)]
+        iterations: u32,
+    },
+
+    /// Inspect live OS TCP/UDP connections and listening sockets.
+    Connections {
+        /// Filter by protocol (`tcp`, `tcp6`, `udp`, `udp6`).
+        #[arg(long)]
+        protocol: Option<String>,
+
+        /// Filter by socket state (e.g., `ESTABLISHED`, `LISTEN`).
+        #[arg(long)]
+        state: Option<String>,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -171,6 +220,20 @@ pub enum AnalyzeCommand {
         /// Show hexadecimal + ASCII payload dump.
         #[arg(long)]
         hex: bool,
+    },
+
+    /// Reconstruct bidirectional TCP/UDP flows, Top Talkers/Protocols/Ports, and anomalies from a PCAP file.
+    Flows {
+        /// Path to the `.pcap` or `.pcapng` file.
+        file: PathBuf,
+
+        /// Optional BPF filter applied during replay.
+        #[arg(short = 'f', long)]
+        filter: Option<String>,
+
+        /// Number of top talkers/protocols/ports to include in the analytics summary.
+        #[arg(long, default_value_t = 10)]
+        top: usize,
     },
 }
 
