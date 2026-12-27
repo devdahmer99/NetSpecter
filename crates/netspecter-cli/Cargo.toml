@@ -14,6 +14,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 chrono.workspace = true
 clap.workspace = true
+clap_complete.workspace = true
 comfy-table.workspace = true
 netspecter-capture = { path = "../netspecter-capture" }
 netspecter-core = { path = "../netspecter-core" }
@@ -26,6 +27,7 @@ netspecter-scanner = { path = "../netspecter-scanner" }
 netspecter-storage = { path = "../netspecter-storage" }
 netspecter-topology = { path = "../netspecter-topology" }
 netspecter-tui = { path = "../netspecter-tui" }
+netspecter-web = { path = "../netspecter-web" }
 netspecter-wifi = { path = "../netspecter-wifi" }
 serde.workspace = true
 serde_json.workspace = true

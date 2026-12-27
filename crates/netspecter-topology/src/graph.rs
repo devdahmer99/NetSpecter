@@ -351,6 +351,23 @@ impl TopologyBuilder {
         }
     }
 
+    /// Adds a node from an external discovery source (e.g., traceroute).
+    pub fn add_external_node(&mut self, node: TopologyNode) {
+        self.upsert_node(node);
+    }
+
+    /// Adds a directed edge from an external discovery source (e.g., traceroute).
+    pub fn add_external_edge(
+        &mut self,
+        source_id: &str,
+        target_id: &str,
+        relation: EdgeRelation,
+        layer: TopologyLayer,
+        confidence: f32,
+    ) {
+        self.upsert_edge(source_id, target_id, relation, layer, confidence);
+    }
+
     /// Finalizes the [`TopologyGraph`].
     #[must_use]
     pub fn build(self) -> TopologyGraph {

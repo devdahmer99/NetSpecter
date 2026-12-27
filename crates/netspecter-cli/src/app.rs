@@ -1,15 +1,19 @@
 //! Application command orchestration connecting core, discovery, and SQLite storage.
 
-use std::net::IpAddr;
+use std::io::Write as _;
+use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
+use clap::CommandFactory;
 use netspecter_capture::{
     list_capture_devices, run_capture_pipeline, CaptureConfig, LiveCaptureProvider,
     PcapFileProvider,
 };
 use netspecter_core::{AssetStatus, AuditEvent, CidrBlock, NetSpecterConfig, OuiDatabase};
-use netspecter_detect::{DetectionEngine, NetworkBaseline};
+use netspecter_detect::{
+    export_alerts_siem, load_rules_from_toml, run_plugins_in_dir, DetectionEngine, NetworkBaseline,
+};
 use netspecter_discovery::{
     discover_interfaces, discover_local_networks, discover_neighbors, discover_routes,
     discover_subnet,
@@ -18,12 +22,16 @@ use netspecter_flow::{
     compute_bandwidth_rates, read_active_connections, read_interface_counters, FlowEngine,
 };
 use netspecter_protocol::{
-    decode_packet, format_hex_ascii, LinkLayerType, PacketFilter, TcpStreamReassembler,
+    analyze_dns_packets, decode_packet, format_hex_ascii, LinkLayerType, PacketFilter,
+    TcpStreamReassembler,
 };
 use netspecter_report::{render_report, NetSpecterReport, ReportedService};
-use netspecter_scanner::{parse_port_spec, ScanOptions, ScannerEngine};
+use netspecter_scanner::{inspect_tls_certificate, parse_port_spec, ScanOptions, ScannerEngine};
 use netspecter_storage::{AssetUpsertOutcome, StorageEngine};
-use netspecter_topology::{export_dot, export_json, TopologyBuilder};
+use netspecter_topology::{
+    discover_path, export_dot, export_json, ingest_traceroute_hops, TopologyBuilder,
+};
+use netspecter_web::{serve_web, WebServerConfig};
 use netspecter_wifi::{analyze_channels, discover_wifi_interfaces, scan_wifi_networks};
 use tracing::info;
 
@@ -279,6 +287,45 @@ pub async fn run(cli: Cli) -> Result<()> {
                 }
                 Ok(())
             }
+            AnalyzeCommand::Dns { file, top } => {
+                let provider = PcapFileProvider::open(&file, Some("udp port 53"))?;
+                let mut decoded = Vec::new();
+                run_capture_pipeline(provider, true, None, None, 512, |pkt| {
+                    decoded.push(pkt);
+                    Ok(())
+                })
+                .await?;
+
+                let report = analyze_dns_packets(&decoded, top);
+                if cli.format == OutputFormat::Json {
+                    return output::print_json(&report);
+                }
+
+                println!(
+                    "DNS Summary: packets={} | queries={} | responses={} | unique_domains={} | suspicious={}",
+                    report.total_dns_packets,
+                    report.queries,
+                    report.responses,
+                    report.unique_domains,
+                    report.suspicious_queries.len()
+                );
+                if !report.top_domains.is_empty() {
+                    println!("\nTop Queried Domains:");
+                    for d in &report.top_domains {
+                        println!("  {:>6}  {}", d.count, d.domain);
+                    }
+                }
+                if !report.suspicious_queries.is_empty() {
+                    println!("\nSuspicious High-Entropy / Long DNS Queries:");
+                    for s in &report.suspicious_queries {
+                        println!(
+                            "  [entropy={:.2}, len={}, count={}] {} ({})",
+                            s.shannon_entropy, s.length, s.count, s.qname, s.reason
+                        );
+                    }
+                }
+                Ok(())
+            }
         },
         Commands::Monitor(mon_args) => match mon_args.command {
             MonitorCommand::Connections { protocol, state } => {
@@ -414,6 +461,47 @@ pub async fn run(cli: Cli) -> Result<()> {
                     }
                     Ok(())
                 }
+                TopologyCommand::Traceroute { ip, max_hops } => {
+                    let target_ip: IpAddr = ip
+                        .parse()
+                        .with_context(|| format!("invalid target IP '{ip}'"))?;
+                    let hops = discover_path(target_ip, max_hops, &config.scope)?;
+                    let interfaces = discover_interfaces(&oui_db)?;
+                    let local_ip = interfaces
+                        .iter()
+                        .filter(|i| !i.is_loopback && i.is_up)
+                        .flat_map(|i| i.addresses.iter().map(|a| a.ip))
+                        .find(|a| a.is_ipv4() == target_ip.is_ipv4());
+
+                    let mut builder = TopologyBuilder::new();
+                    builder.ingest_interfaces(&interfaces);
+                    ingest_traceroute_hops(&mut builder, local_ip, &hops);
+                    let graph = builder.build();
+                    storage.save_topology_graph(&graph)?;
+                    storage.record_audit_event(&AuditEvent::new(
+                        "topology.traceroute",
+                        &ip,
+                        "ok",
+                        Some(format!("hops={}", hops.len())),
+                    ))?;
+
+                    if cli.format == OutputFormat::Json {
+                        return output::print_json(&hops);
+                    }
+                    for hop in &hops {
+                        println!(
+                            "Hop {:>2}: {} ({})",
+                            hop.ttl,
+                            hop.ip_address
+                                .map(|a| a.to_string())
+                                .unwrap_or_else(|| "*".to_string()),
+                            hop.rtt_ms
+                                .map(|r| format!("{r:.2} ms"))
+                                .unwrap_or_else(|| "-".to_string())
+                        );
+                    }
+                    Ok(())
+                }
             }
         }
         Commands::Wifi(wifi_args) => {
@@ -458,8 +546,15 @@ pub async fn run(cli: Cli) -> Result<()> {
         }
         Commands::Alerts(alert_args) => {
             let storage = StorageEngine::open(&config.storage.database_path)?;
-            if alert_args.evaluate || alert_args.pcap.is_some() {
-                let engine = DetectionEngine::default();
+            if alert_args.evaluate
+                || alert_args.pcap.is_some()
+                || alert_args.rules.is_some()
+                || alert_args.plugin_dir.is_some()
+            {
+                let engine = match &alert_args.rules {
+                    Some(path) => DetectionEngine::new(load_rules_from_toml(path)?),
+                    None => DetectionEngine::default(),
+                };
                 let assets = storage.list_assets(None, false)?;
                 let services = storage.list_all_services()?;
                 let mut generated = engine.evaluate_assets(&assets);
@@ -479,6 +574,10 @@ pub async fn run(cli: Cli) -> Result<()> {
                     generated.extend(engine.evaluate_packets(&decoded_packets));
                 }
 
+                if let Some(ref plugin_dir) = alert_args.plugin_dir {
+                    generated.extend(run_plugins_in_dir(plugin_dir, &assets, &services)?);
+                }
+
                 for alert in &generated {
                     storage.insert_alert(alert)?;
                 }
@@ -493,6 +592,154 @@ pub async fn run(cli: Cli) -> Result<()> {
             let min_sev = alert_args.min_severity.map(Into::into);
             let alerts = storage.list_alerts(min_sev)?;
             output::render_alerts(&alerts, cli.format)
+        }
+        Commands::Web(web_args) => {
+            let bind_addr: SocketAddr = web_args
+                .bind
+                .parse()
+                .with_context(|| format!("invalid bind address '{}'", web_args.bind))?;
+            let web_cfg = WebServerConfig {
+                bind_addr,
+                database_path: config.storage.database_path.clone(),
+                api_token: web_args.api_token,
+            };
+            serve_web(web_cfg, oui_db).await?;
+            Ok(())
+        }
+        Commands::Watch(watch_args) => {
+            let storage = StorageEngine::open(&config.storage.database_path)?;
+            let baseline = match &watch_args.baseline {
+                Some(path) => Some(NetworkBaseline::load_from_file(path)?),
+                None => None,
+            };
+            let interval = Duration::from_secs(watch_args.interval_secs.max(1));
+            let mut cycle = 0u32;
+
+            loop {
+                cycle += 1;
+                let report = discover_local_networks(&config, &oui_db).await?;
+                for asset in &report.assets {
+                    storage.upsert_asset(asset)?;
+                }
+
+                let mut cycle_alerts = Vec::new();
+                if let Some(ref base) = baseline {
+                    let assets = storage.list_assets(None, false)?;
+                    let services = storage.list_all_services()?;
+                    let diff = base.diff(&assets, &services);
+                    cycle_alerts = diff.to_alerts();
+                    for al in &cycle_alerts {
+                        storage.insert_alert(al)?;
+                    }
+                }
+
+                if !cycle_alerts.is_empty() {
+                    if let Some(ref log_path) = watch_args.siem_log {
+                        let rendered =
+                            export_alerts_siem(&cycle_alerts, watch_args.siem_format.into())?;
+                        let mut file = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(log_path)?;
+                        file.write_all(rendered.as_bytes())?;
+                    }
+                }
+
+                println!(
+                    "[Watch cycle {cycle}] active_hosts={} | drift_alerts={}",
+                    report.active_count,
+                    cycle_alerts.len()
+                );
+
+                if watch_args.iterations > 0 && cycle >= watch_args.iterations {
+                    break;
+                }
+                tokio::time::sleep(interval).await;
+            }
+            Ok(())
+        }
+        Commands::Siem(siem_args) => {
+            let storage = StorageEngine::open(&config.storage.database_path)?;
+            let alerts = storage.list_alerts(None)?;
+            let rendered = export_alerts_siem(&alerts, siem_args.siem_format.into())?;
+            if let Some(out_path) = siem_args.output {
+                std::fs::write(&out_path, rendered)?;
+                println!(
+                    "Exported {} SIEM alert(s) to {}",
+                    alerts.len(),
+                    out_path.display()
+                );
+            } else {
+                print!("{rendered}");
+            }
+            Ok(())
+        }
+        Commands::AuditTls(tls_args) => {
+            let target_ip: IpAddr = tls_args
+                .ip
+                .parse()
+                .with_context(|| format!("invalid target IP '{}'", tls_args.ip))?;
+            config.scope.validate_ip(target_ip)?;
+
+            let timeout = Duration::from_millis(tls_args.timeout_ms.max(100));
+            let Some(info) =
+                inspect_tls_certificate(target_ip, tls_args.port, tls_args.sni.as_deref(), timeout)
+                    .await
+            else {
+                bail!(
+                    "no TLS certificate metadata retrieved from {}:{}",
+                    target_ip,
+                    tls_args.port
+                );
+            };
+
+            let is_self_signed = info.subject == info.issuer;
+            let deprecated_tls = matches!(info.tls_version.as_str(), "TLS 1.0" | "TLS 1.1");
+
+            if cli.format == OutputFormat::Json {
+                return output::print_json(&serde_json::json!({
+                    "target": format!("{}:{}", target_ip, tls_args.port),
+                    "certificate": info,
+                    "is_self_signed": is_self_signed,
+                    "deprecated_tls": deprecated_tls
+                }));
+            }
+
+            println!("TLS Audit: {}:{}", target_ip, tls_args.port);
+            println!(
+                "  Version     : {}{}",
+                info.tls_version,
+                if deprecated_tls { " [DEPRECATED]" } else { "" }
+            );
+            println!(
+                "  Cipher Suite: {}",
+                info.cipher_suite.as_deref().unwrap_or("-")
+            );
+            println!("  Subject     : {}", info.subject);
+            println!(
+                "  Issuer      : {}{}",
+                info.issuer,
+                if is_self_signed { " [SELF-SIGNED]" } else { "" }
+            );
+            println!("  Valid From  : {}", info.not_before);
+            println!(
+                "  Valid Until : {}{}",
+                info.not_after,
+                if info.is_expired {
+                    " [EXPIRED]"
+                } else {
+                    " [VALID]"
+                }
+            );
+            if !info.san_dns_names.is_empty() {
+                println!("  SAN DNS     : {}", info.san_dns_names.join(", "));
+            }
+            Ok(())
+        }
+        Commands::Completions { shell } => {
+            let mut cmd = Cli::command();
+            clap_complete::generate(shell, &mut cmd, "netspecter", &mut std::io::stdout());
+            Ok(())
         }
         Commands::Report(report_args) => {
             let storage = StorageEngine::open(&config.storage.database_path)?;

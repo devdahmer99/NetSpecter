@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NetSpecter — Network Intelligence Web Dashboard</title>
+<style>
+  :root {
+    --bg: #0b1120;
+    --panel: #111827;
+    --border: #1f2937;
+    --accent: #38bdf8;
+    --accent2: #22c55e;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+    --text: #e5e7eb;
+    --muted: #9ca3af;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 1rem 1.5rem;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+  }
+  .brand { font-size: 1.2rem; font-weight: 700; color: var(--accent); letter-spacing: 0.05em; }
+  .subtitle { font-size: 0.8rem; color: var(--muted); }
+  .controls { display: flex; gap: 0.5rem; align-items: center; }
+  input, button {
+    background: #0f172a;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.45rem 0.75rem;
+    font-size: 0.85rem;
+  }
+  button { cursor: pointer; background: #1e293b; }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    padding: 0.75rem 1.5rem;
+    background: #0f172a;
+    border-bottom: 1px solid var(--border);
+  }
+  nav button.active {
+    background: var(--accent);
+    color: #0b1120;
+    font-weight: 700;
+    border-color: var(--accent);
+  }
+  main { padding: 1.5rem; max-width: 1400px; margin: 0 auto; }
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+    gap: 0.9rem;
+    margin-bottom: 1.5rem;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 1rem;
+  }
+  .card .label { font-size: 0.75rem; text-transform: uppercase; color: var(--muted); }
+  .card .value { font-size: 1.6rem; font-weight: 700; margin-top: 0.3rem; color: var(--accent); }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--panel);
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+  }
+  th, td {
+    padding: 0.65rem 0.85rem;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.88rem;
+  }
+  th { background: #162033; color: var(--accent); font-weight: 600; }
+  tr:hover td { background: rgba(56, 189, 248, 0.05); }
+  .badge {
+    display: inline-block;
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+  .b-ok { background: rgba(34, 197, 94, 0.15); color: var(--accent2); }
+  .b-warn { background: rgba(245, 158, 11, 0.15); color: var(--warn); }
+  .b-err { background: rgba(239, 68, 68, 0.15); color: var(--danger); }
+  pre {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 1rem;
+    overflow-x: auto;
+    color: #cbd5e1;
+    font-size: 0.82rem;
+  }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="brand">NETSPECTER // NETWORK INTELLIGENCE</div>
+    <div class="subtitle" id="statusLine">Connecting to local NetSpecter API...</div>
+  </div>
+  <div class="controls">
+    <input id="searchInput" type="search" placeholder="Filter rows..." oninput="renderActive()">
+    <input id="tokenInput" type="password" placeholder="Bearer token (optional)">
+    <button onclick="refreshAll()">Refresh</button>
+  </div>
+</header>
+
+<nav id="tabBar">
+  <button class="active" onclick="selectTab('overview', this)">Overview</button>
+  <button onclick="selectTab('assets', this)">Hosts</button>
+  <button onclick="selectTab('services', this)">Services</button>
+  <button onclick="selectTab('connections', this)">Connections</button>
+  <button onclick="selectTab('topology', this)">Topology</button>
+  <button onclick="selectTab('alerts', this)">Alerts</button>
+  <button onclick="selectTab('wifi', this)">Wi-Fi</button>
+  <button onclick="selectTab('audit', this)">Audit Log</button>
+</nav>
+
+<main>
+  <section id="view-overview">
+    <div class="kpis" id="kpiGrid"></div>
+    <h3>Local Network Interfaces</h3>
+    <table id="ifaceTable"><thead><tr><th>Interface</th><th>Kind</th><th>State</th><th>MAC</th><th>Addresses</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section id="view-assets" class="hidden">
+    <h3>Discovered Network Assets</h3>
+    <table id="assetsTable"><thead><tr><th>IP</th><th>Status</th><th>MAC</th><th>Vendor</th><th>Hostname</th><th>Segment</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section id="view-services" class="hidden">
+    <h3>Fingerprinted Open Services</h3>
+    <table id="servicesTable"><thead><tr><th>Host</th><th>Port/Proto</th><th>Service</th><th>Product</th><th>Version</th><th>Conf.</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section id="view-connections" class="hidden">
+    <h3>Live OS Connections &amp; Sockets</h3>
+    <table id="connsTable"><thead><tr><th>Protocol</th><th>Local</th><th>Remote</th><th>State</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section id="view-topology" class="hidden">
+    <h3>Network Topology Graph (Graphviz DOT)</h3>
+    <pre id="topoDot"></pre>
+  </section>
+
+  <section id="view-alerts" class="hidden">
+    <h3>Anomaly &amp; Drift Alerts</h3>
+    <table id="alertsTable"><thead><tr><th>Severity</th><th>Rule</th><th>Source</th><th>Destination</th><th>Description</th><th>Investigation</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section id="view-wifi" class="hidden">
+    <h3>Wi-Fi Access Points</h3>
+    <table id="wifiTable"><thead><tr><th>SSID</th><th>BSSID</th><th>Band</th><th>Channel</th><th>RSSI</th><th>Security</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section id="view-audit" class="hidden">
+    <h3>Audit Log</h3>
+    <table id="auditTable"><thead><tr><th>Timestamp</th><th>Action</th><th>Target</th><th>Outcome</th><th>Details</th></tr></thead><tbody></tbody></table>
+  </section>
+</main>
+
+<script>
+let activeTab = 'overview';
+let cache = { overview: null, assets: [], services: [], connections: [], topology: null, alerts: [], wifi: null, audit: [] };
+
+function authHeaders() {
+  const t = document.getElementById('tokenInput').value.trim();
+  return t ? { 'Authorization': 'Bearer ' + t } : {};
+}
+
+async function fetchJson(url) {
+  const res = await fetch(url, { headers: authHeaders() });
+  if (!res.ok) throw new Error(url + ' -> HTTP ' + res.status);
+  return res.json();
+}
+
+function selectTab(tab, btn) {
+  activeTab = tab;
+  document.querySelectorAll('#tabBar button').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  document.querySelectorAll('main section').forEach(s => s.classList.add('hidden'));
+  document.getElementById('view-' + tab).classList.remove('hidden');
+  renderActive();
+}
+
+function esc(v) {
+  return String(v ?? '-').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function matchesSearch(text) {
+  const q = document.getElementById('searchInput').value.trim().toLowerCase();
+  return !q || String(text).toLowerCase().includes(q);
+}
+
+function renderActive() {
+  if (cache.overview) {
+    const k = cache.overview.kpis;
+    document.getElementById('kpiGrid').innerHTML = [
+      ['Interfaces', k.interfaces],
+      ['Hosts (Active)', k.hosts_total + ' (' + k.hosts_active + ')'],
+      ['Open Services', k.services],
+      ['Active Sockets', k.active_sockets],
+      ['Topology', k.topology_nodes + 'N / ' + k.topology_edges + 'E'],
+      ['Alerts (High+)', k.alerts_total + ' (' + k.alerts_high_plus + ')']
+    ].map(([l, v]) => `<div class="card"><div class="label">${l}</div><div class="value">${v}</div></div>`).join('');
+
+    document.querySelector('#ifaceTable tbody').innerHTML = (cache.overview.interfaces || [])
+      .map(i => `<tr><td>${esc(i.name)}</td><td>${esc(i.kind)}</td><td>${esc(i.oper_state)}</td><td>${esc(i.mac_address)}</td><td>${esc((i.addresses||[]).map(a => a.ip+'/'+a.prefix_len).join(', '))}</td></tr>`)
+      .join('');
+  }
+
+  document.querySelector('#assetsTable tbody').innerHTML = cache.assets
+    .filter(a => matchesSearch(a.ip_address + ' ' + (a.hostname||'') + ' ' + (a.vendor||'')))
+    .map(a => `<tr><td>${esc(a.ip_address)}</td><td><span class="badge ${a.status==='active'?'b-ok':'b-warn'}">${esc(a.status)}</span></td><td>${esc(a.mac_address)}</td><td>${esc(a.vendor)}</td><td>${esc(a.hostname)}</td><td>${esc(a.network_segment)}</td></tr>`)
+    .join('');
+
+  document.querySelector('#servicesTable tbody').innerHTML = cache.services
+    .filter(s => matchesSearch(s.ip_address + ' ' + s.service.service_name + ' ' + s.service.port))
+    .map(s => `<tr><td>${esc(s.ip_address)}</td><td>${s.service.port}/${esc(s.service.protocol)}</td><td>${esc(s.service.service_name)}</td><td>${esc(s.service.product)}</td><td>${esc(s.service.version)}</td><td>${Number(s.service.confidence_score).toFixed(2)}</td></tr>`)
+    .join('');
+
+  document.querySelector('#connsTable tbody').innerHTML = cache.connections
+    .filter(c => matchesSearch(c.protocol + ' ' + c.local_ip + ' ' + c.remote_ip + ' ' + c.state))
+    .map(c => `<tr><td>${esc(c.protocol)}</td><td>${esc(c.local_ip)}:${c.local_port}</td><td>${esc(c.remote_ip)}:${c.remote_port}</td><td>${esc(c.state)}</td></tr>`)
+    .join('');
+
+  if (cache.topology) {
+    document.getElementById('topoDot').textContent = cache.topology.dot || '(empty topology)';
+  }
+
+  document.querySelector('#alertsTable tbody').innerHTML = cache.alerts
+    .filter(a => matchesSearch(a.rule_id + ' ' + a.description + ' ' + a.severity))
+    .map(a => {
+      const cls = (a.severity==='high'||a.severity==='critical') ? 'b-err' : (a.severity==='medium'?'b-warn':'b-ok');
+      return `<tr><td><span class="badge ${cls}">${esc(a.severity)}</span></td><td>${esc(a.rule_id)}</td><td>${esc(a.source)}</td><td>${esc(a.destination)}</td><td>${esc(a.description)}</td><td>${esc(a.recommended_investigation)}</td></tr>`;
+    }).join('');
+
+  if (cache.wifi) {
+    document.querySelector('#wifiTable tbody').innerHTML = (cache.wifi.access_points || [])
+      .map(ap => `<tr><td>${esc(ap.ssid || '<hidden>')}</td><td>${esc(ap.bssid)}</td><td>${esc(ap.band)}</td><td>${ap.channel}</td><td>${ap.rssi_dbm ?? '-'} dBm</td><td>${esc(ap.security)}</td></tr>`)
+      .join('');
+  }
+
+  document.querySelector('#auditTable tbody').innerHTML = cache.audit
+    .filter(e => matchesSearch(e.action + ' ' + e.target + ' ' + e.outcome))
+    .map(e => `<tr><td>${esc(e.timestamp)}</td><td>${esc(e.action)}</td><td>${esc(e.target)}</td><td>${esc(e.outcome)}</td><td>${esc(e.details)}</td></tr>`)
+    .join('');
+}
+
+async function refreshAll() {
+  try {
+    const [overview, assets, services, connections, topology, alerts, wifi, audit] = await Promise.all([
+      fetchJson('/api/overview'),
+      fetchJson('/api/assets'),
+      fetchJson('/api/services'),
+      fetchJson('/api/connections'),
+      fetchJson('/api/topology'),
+      fetchJson('/api/alerts'),
+      fetchJson('/api/wifi'),
+      fetchJson('/api/audit'),
+    ]);
+    cache = { overview, assets, services, connections, topology, alerts, wifi, audit };
+    document.getElementById('statusLine').textContent = 'Live | v' + overview.version + ' | Updated ' + new Date().toLocaleTimeString();
+    renderActive();
+  } catch (err) {
+    document.getElementById('statusLine').textContent = 'API Error: ' + err.message;
+  }
+}
+
+refreshAll();
+setInterval(refreshAll, 5000);
+</script>
+</body>
+</html>

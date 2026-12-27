@@ -13,6 +13,7 @@ members = [
     "crates/netspecter-report",
     "crates/netspecter-storage",
     "crates/netspecter-tui",
+    "crates/netspecter-web",
     "crates/netspecter-cli",
 ]
 
@@ -24,8 +25,10 @@ license = "MIT"
 
 [workspace.dependencies]
 anyhow = "1.0"
+axum = "0.8"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4.5", features = ["derive", "env", "wrap_help"] }
+clap_complete = "4.5"
 comfy-table = "7.1"
 crossterm = "0.28"
 libc = "0.2"

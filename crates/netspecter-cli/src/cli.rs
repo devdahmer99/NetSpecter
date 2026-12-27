@@ -98,6 +98,25 @@ pub enum Commands {
     /// Launch the interactive 12-view Ratatui terminal interface.
     Tui,
 
+    /// Launch the embedded Web Dashboard and REST API (`http://127.0.0.1:8080` by default).
+    Web(WebArgs),
+
+    /// Run continuous watch mode for baseline drift and SIEM/Syslog alerting.
+    Watch(WatchArgs),
+
+    /// Export persisted alerts in SIEM formats (ECS JSON, CEF, NDJSON, RFC 5424 Syslog).
+    Siem(SiemArgs),
+
+    /// Audit a TLS endpoint for certificate expiration, self-signed status, and deprecated TLS versions.
+    AuditTls(AuditTlsArgs),
+
+    /// Generate shell autocompletion scripts (`bash`, `zsh`, `fish`).
+    Completions {
+        /// Target shell (`bash`, `zsh`, `fish`).
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
+
     /// Save authorized network baselines and detect inventory/service/MAC drift.
     Baseline(BaselineArgs),
 
@@ -115,6 +134,88 @@ pub enum Commands {
 
     /// Configuration utilities.
     Config(ConfigArgs),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SiemFormatArg {
+    Ecs,
+    Cef,
+    Ndjson,
+    Syslog,
+}
+
+impl From<SiemFormatArg> for netspecter_detect::SiemFormat {
+    fn from(v: SiemFormatArg) -> Self {
+        match v {
+            SiemFormatArg::Ecs => Self::Ecs,
+            SiemFormatArg::Cef => Self::Cef,
+            SiemFormatArg::Ndjson => Self::Ndjson,
+            SiemFormatArg::Syslog => Self::Syslog,
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct WebArgs {
+    /// Socket address to bind (`127.0.0.1:8080` by default; use `0.0.0.0:8080` for LAN/VPS).
+    #[arg(long, default_value = "127.0.0.1:8080")]
+    pub bind: String,
+
+    /// Optional Bearer token required in `Authorization: Bearer <TOKEN>` header for `/api/*`.
+    #[arg(long, env = "NETSPECTER_API_TOKEN")]
+    pub api_token: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct WatchArgs {
+    /// Polling interval in seconds between discovery/drift cycles.
+    #[arg(long, default_value_t = 60)]
+    pub interval_secs: u64,
+
+    /// Optional baseline JSON file to compare against on every cycle.
+    #[arg(long)]
+    pub baseline: Option<PathBuf>,
+
+    /// Optional file path to append SIEM/Syslog formatted alerts.
+    #[arg(long)]
+    pub siem_log: Option<PathBuf>,
+
+    /// Format for SIEM/Syslog alert output.
+    #[arg(long, value_enum, default_value_t = SiemFormatArg::Ecs)]
+    pub siem_format: SiemFormatArg,
+
+    /// Number of watch cycles (`0` = run indefinitely until Ctrl+C).
+    #[arg(short = 'n', long, default_value_t = 0)]
+    pub iterations: u32,
+}
+
+#[derive(Debug, Args)]
+pub struct SiemArgs {
+    /// SIEM output format (`ecs`, `cef`, `ndjson`, `syslog`).
+    #[arg(long = "siem-format", value_enum, default_value_t = SiemFormatArg::Ecs)]
+    pub siem_format: SiemFormatArg,
+
+    /// Optional output file path (prints to stdout if omitted).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct AuditTlsArgs {
+    /// Target IPv4 or IPv6 address (subject to scope validation).
+    pub ip: String,
+
+    /// Target TLS port (default: 443).
+    #[arg(short, long, default_value_t = 443)]
+    pub port: u16,
+
+    /// Optional SNI hostname to send in the ClientHello.
+    #[arg(long)]
+    pub sni: Option<String>,
+
+    /// Timeout in milliseconds.
+    #[arg(long, default_value_t = 1500)]
+    pub timeout_ms: u64,
 }
 
 #[derive(Debug, Args)]
@@ -220,6 +321,14 @@ pub struct AlertsArgs {
     /// Optional `.pcap`/`.pcapng` file to evaluate packet & flow detection rules against.
     #[arg(long)]
     pub pcap: Option<PathBuf>,
+
+    /// Optional external TOML rules file overriding default detection thresholds.
+    #[arg(long)]
+    pub rules: Option<PathBuf>,
+
+    /// Optional directory containing executable JSON-over-stdin/stdout detection plugins.
+    #[arg(long)]
+    pub plugin_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -329,6 +438,16 @@ pub enum TopologyCommand {
         /// Optional output file path (prints to stdout if omitted).
         #[arg(short, long)]
         output: Option<PathBuf>,
+    },
+
+    /// Run a scope-validated traceroute and merge intermediate hops into the topology graph.
+    Traceroute {
+        /// Target IPv4 or IPv6 address.
+        ip: String,
+
+        /// Maximum TTL hops (default: 15).
+        #[arg(long, default_value_t = 15)]
+        max_hops: u8,
     },
 }
 
@@ -495,6 +614,16 @@ pub enum AnalyzeCommand {
         /// Also render Hex/ASCII dump for each chunk.
         #[arg(long)]
         hex: bool,
+    },
+
+    /// Analyze DNS queries in a PCAP file (top domains and Shannon entropy anomaly detection).
+    Dns {
+        /// Path to the `.pcap` or `.pcapng` file.
+        file: PathBuf,
+
+        /// Number of top queried domains to display.
+        #[arg(long, default_value_t = 15)]
+        top: usize,
     },
 }
 

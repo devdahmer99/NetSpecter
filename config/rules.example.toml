@@ -1,0 +1,7 @@
+# External Detection Rules for NetSpecter (`netspecter alerts --rules config/rules.example.toml`)
+
+expected_ports = [22, 53, 80, 123, 443, 8080, 8443]
+flow_volume_threshold_bytes = 50000000
+retransmission_threshold = 5
+port_scan_distinct_ports_threshold = 10
+max_normal_dns_qname_len = 75

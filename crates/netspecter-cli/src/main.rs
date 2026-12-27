@@ -26,7 +26,10 @@ async fn main() -> Result<()> {
 
     if !args.no_banner
         && args.format == cli::OutputFormat::Table
-        && !matches!(args.command, cli::Commands::Tui)
+        && !matches!(
+            args.command,
+            cli::Commands::Tui | cli::Commands::Completions { .. }
+        )
     {
         banner::print_banner();
     }

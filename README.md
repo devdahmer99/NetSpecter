@@ -84,20 +84,33 @@ netspecter wifi access-points --adapters
 netspecter wifi scan --cached
 netspecter wifi channels
 
-# Detection, Baseline Drift & Reporting
-netspecter alerts --evaluate --min-severity low
+# Detection, Baseline Drift, SIEM & Reporting
+netspecter alerts --evaluate --rules config/rules.example.toml --plugin-dir ~/.config/netspecter/plugins
 netspecter baseline save --name prod-lab -o baseline.json
 netspecter baseline diff baseline.json --emit-alerts
+netspecter siem --siem-format ecs -o alerts.ecs.ndjson
+netspecter siem --siem-format cef
+netspecter siem --siem-format syslog
+netspecter watch --interval-secs 60 --baseline baseline.json --siem-log watch.ecs.ndjson
 netspecter report --report-format html -o report.html
 netspecter report --report-format markdown -o report.md
 
-# TCP Stream Reassembly, Audit Trail & Benchmarks
+# Deep Protocol Audits, Traceroute, Audit Trail & Benchmarks
 netspecter analyze stream lab.pcap --stream-index 0 --hex
+netspecter analyze dns lab.pcap --top 15
+netspecter audit-tls 192.168.1.1 --port 443
+netspecter topology traceroute 192.168.1.1
 netspecter audit --limit 25
 netspecter bench --iterations 10000
 
-# Interactive 12-View TUI
+# Shell Autocompletion & Debian/Kali .deb Packaging
+netspecter completions bash > ~/.local/share/bash-completion/completions/netspecter
+bash packaging/build-deb.sh
+
+# Interactive 12-View TUI & Embedded Web Dashboard
 netspecter tui
+netspecter web --bind 127.0.0.1:8080
+netspecter web --bind 0.0.0.0:8080 --api-token "change-me-strong-token"
 ```
 
 ## TUI Keybindings

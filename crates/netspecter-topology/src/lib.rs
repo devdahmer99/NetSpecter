@@ -9,9 +9,11 @@
 
 pub mod export;
 pub mod graph;
+pub mod traceroute;
 
 pub use export::{export_dot, export_json};
 pub use graph::{
     EdgeRelation, NodeKind, TopologyBuilder, TopologyEdge, TopologyGraph, TopologyLayer,
     TopologyNode,
 };
+pub use traceroute::{discover_path, ingest_traceroute_hops, TracerouteHop};

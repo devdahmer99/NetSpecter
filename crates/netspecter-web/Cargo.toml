@@ -1,0 +1,21 @@
+[package]
+name = "netspecter-web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Embedded Axum REST API and offline-capable Web Dashboard for NetSpecter"
+
+[dependencies]
+axum.workspace = true
+chrono.workspace = true
+netspecter-core = { path = "../netspecter-core" }
+netspecter-detect = { path = "../netspecter-detect" }
+netspecter-discovery = { path = "../netspecter-discovery" }
+netspecter-flow = { path = "../netspecter-flow" }
+netspecter-storage = { path = "../netspecter-storage" }
+netspecter-topology = { path = "../netspecter-topology" }
+netspecter-wifi = { path = "../netspecter-wifi" }
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
