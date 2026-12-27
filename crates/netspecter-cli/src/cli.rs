@@ -55,6 +55,10 @@ pub struct Cli {
     #[arg(short, long, global = true)]
     pub verbose: bool,
 
+    /// Suppress the ASCII startup banner.
+    #[arg(long, global = true)]
+    pub no_banner: bool,
+
     #[command(subcommand)]
     pub command: Commands,
 }

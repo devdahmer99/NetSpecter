@@ -1,6 +1,7 @@
 //! Binary entry point for `netspecter`.
 
 mod app;
+mod banner;
 mod cli;
 mod output;
 
@@ -22,6 +23,13 @@ async fn main() -> Result<()> {
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .init();
+
+    if !args.no_banner
+        && args.format == cli::OutputFormat::Table
+        && !matches!(args.command, cli::Commands::Tui)
+    {
+        banner::print_banner();
+    }
 
     app::run(args).await
 }
