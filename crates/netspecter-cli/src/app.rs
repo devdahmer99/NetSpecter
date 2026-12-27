@@ -485,6 +485,11 @@ pub async fn run(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
+        Commands::Tui => {
+            let storage = StorageEngine::open(&config.storage.database_path)?;
+            netspecter_tui::run_tui(config, &storage, &oui_db)?;
+            Ok(())
+        }
         Commands::Scan(scan_args) => {
             let storage = StorageEngine::open(&config.storage.database_path)?;
             let engine = ScannerEngine::new(&config);

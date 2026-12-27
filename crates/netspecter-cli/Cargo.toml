@@ -25,6 +25,7 @@ netspecter-report = { path = "../netspecter-report" }
 netspecter-scanner = { path = "../netspecter-scanner" }
 netspecter-storage = { path = "../netspecter-storage" }
 netspecter-topology = { path = "../netspecter-topology" }
+netspecter-tui = { path = "../netspecter-tui" }
 netspecter-wifi = { path = "../netspecter-wifi" }
 serde.workspace = true
 serde_json.workspace = true

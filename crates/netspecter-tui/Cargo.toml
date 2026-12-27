@@ -1,0 +1,19 @@
+[package]
+name = "netspecter-tui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Interactive 12-view Ratatui terminal UI for NetSpecter"
+
+[dependencies]
+crossterm.workspace = true
+netspecter-capture = { path = "../netspecter-capture" }
+netspecter-core = { path = "../netspecter-core" }
+netspecter-detect = { path = "../netspecter-detect" }
+netspecter-discovery = { path = "../netspecter-discovery" }
+netspecter-flow = { path = "../netspecter-flow" }
+netspecter-storage = { path = "../netspecter-storage" }
+netspecter-topology = { path = "../netspecter-topology" }
+netspecter-wifi = { path = "../netspecter-wifi" }
+ratatui.workspace = true

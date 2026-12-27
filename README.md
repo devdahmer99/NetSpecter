@@ -1,27 +1,39 @@
 # NetSpecter
 
-Professional Network Intelligence, Discovery, and Security Monitoring CLI/TUI written in Rust for Linux (Kali Linux, Debian, Ubuntu, Parrot OS).
+Professional Network Intelligence, Discovery, Protocol Analysis, Monitoring, and Security Observability CLI/TUI written in Rust for Linux (**Kali Linux**, **Debian**, **Ubuntu**, **Parrot OS**).
 
-## Architecture (Phases 1–3)
+## Workspace Architecture (Phases 1–8)
 
-NetSpecter is organized as a modular Cargo workspace:
-
-- `crates/netspecter-core`: Core domain models (`NetworkAsset`, `NetworkInterface`, `RouteEntry`, `NeighborEntry`, `PortScanResult`, `ServiceFingerprint`, `TlsCertificateInfo`, `AuditEvent`), IPv4/IPv6 CIDR subnet arithmetic, OUI MAC vendor lookup, TOML configuration, and explicit scope enforcement.
-- `crates/netspecter-discovery`: Linux network interface discovery (`getifaddrs` + `/sys/class/net`), IPv4/IPv6 routing table & gateway parsing (`/proc/net/route`, `/proc/net/ipv6_route`), ARP & IPv6 Neighbor Discovery cache inspection (`/proc/net/arp`, `ip -6 neigh`), and async rate-limited host discovery with reverse DNS (`getnameinfo`).
-- `crates/netspecter-scanner`: Scope-enforced TCP Connect & UDP port discovery, scan profiles (`Conservative`, `Standard`, `Comprehensive`), non-intrusive service banner & version detection, and pure-Rust TLS certificate metadata inspection (`x509-parser`).
-- `crates/netspecter-protocol`: Resilient L2–L7 packet dissectors (Ethernet II, VLAN 802.1Q, ARP, Wi-Fi 802.11, IPv4, IPv6, ICMP, ICMPv6, TCP, UDP, DNS, DHCP, HTTP, TLS ClientHello/SNI/ALPN/JA3, SSH, FTP, SMTP, SMB, SNMP, NTP, MQTT, QUIC, Modbus), Packet Tree & Hex/ASCII inspector, and authorized `SSLKEYLOGFILE` metadata store.
-- `crates/netspecter-capture`: `libpcap`-backed `LiveCaptureProvider` and `PcapFileProvider` (PCAP/PCAPNG) with BPF filtering, drop stats, and a non-blocking bounded-channel async pipeline.
-- `crates/netspecter-storage`: SQLite persistence engine (`rusqlite` with bundled SQLite, WAL mode, foreign keys), versioned schema migrations, inventory change tracking, port/service & packet metadata persistence, audit logs, and retention pruning.
-- `crates/netspecter-cli`: `netspecter` CLI binary with `table` and `json` output formatting, argument validation, and audit logging.
+| Crate | Responsibility |
+|---|---|
+| `crates/netspecter-core` | Core domain models (`NetworkAsset`, `NetworkInterface`, `RouteEntry`, `NeighborEntry`, `PortScanResult`, `ServiceFingerprint`, `TlsCertificateInfo`, `AuditEvent`), IPv4/IPv6 CIDR arithmetic, OUI MAC vendor lookup, TOML config, and explicit scope validation. |
+| `crates/netspecter-discovery` | Linux network interface discovery (`getifaddrs` + `/sys/class/net`), IPv4/IPv6 routing table & gateway parsing (`/proc/net/route`, `/proc/net/ipv6_route`), ARP/IPv6 Neighbor cache (`/proc/net/arp`, `ip -6 neigh`), and async rate-limited host discovery with reverse DNS (`getnameinfo`). |
+| `crates/netspecter-scanner` | Scope-enforced TCP Connect & UDP port discovery, scan profiles (`Conservative`, `Standard`, `Comprehensive` with explicit wide-network confirmation), non-intrusive service/banner fingerprinting, and pure-Rust TLS X.509 certificate metadata inspection (`x509-parser`). |
+| `crates/netspecter-protocol` | Resilient L2–L7 packet dissectors (Ethernet II, VLAN 802.1Q, ARP, Wi-Fi 802.11, IPv4, IPv6, ICMP, ICMPv6, TCP, UDP, DNS, DHCP, HTTP, TLS ClientHello/SNI/ALPN/JA3, SSH, FTP, SMTP, SMB, SNMP, NTP, MQTT, QUIC, Modbus), Packet Tree & Hex/ASCII inspector, and authorized `SSLKEYLOGFILE` metadata store. |
+| `crates/netspecter-capture` | `libpcap`-backed `LiveCaptureProvider` and `PcapFileProvider` (PCAP/PCAPNG) with BPF filtering, drop stats, PCAP recording, and a non-blocking bounded-channel async pipeline. |
+| `crates/netspecter-flow` | Bidirectional TCP/UDP flow tracking, Top Talkers/Protocols/Ports analytics, TCP anomaly detection (retransmissions, out-of-order, resets, long-lived, volume), and live Linux bandwidth (`/proc/net/dev`) & active socket (`/proc/net/{tcp,udp}`) monitoring. |
+| `crates/netspecter-topology` | Infrastructure graph builder distinguishing `PhysicalTopology`, `LogicalTopology`, and `ObservedCommunicationTopology` with confidence scores and Graphviz DOT / JSON export. |
+| `crates/netspecter-wifi` | Linux wireless adapter capability detection (monitor mode & 6 GHz check without altering active connections), `iw` scan parsing, 2.4/5/6 GHz channel mapping, overlap detection, and congestion reporting. |
+| `crates/netspecter-detect` | Configurable anomaly detection rules (`NS-ASSET-*`, `NS-SVC-*`, `NS-TLS-*`, `NS-FLOW-*`, `NS-DNS-*`) across `Informational`/`Low`/`Medium`/`High`/`Critical` severities. |
+| `crates/netspecter-report` | Multi-format intelligence reporting (**JSON**, **CSV**, **Markdown**, **HTML**, **DOT**). |
+| `crates/netspecter-storage` | SQLite persistence (`rusqlite` bundled, WAL mode, foreign keys), versioned schema migrations, inventory change tracking (`network_events`), audit logs, and retention pruning. |
+| `crates/netspecter-tui` | Interactive 12-view **Ratatui** terminal UI with keyboard navigation, live bandwidth sparkline, and search filtering. |
+| `crates/netspecter-cli` | `netspecter` CLI binary with `table` and `json` formatting, argument validation, and audit logging. |
 
 ## Native Dependencies (Debian / Ubuntu / Kali / Parrot OS)
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y build-essential pkg-config libpcap-dev iproute2 iputils-ping
+sudo apt-get install -y build-essential pkg-config libpcap-dev iproute2 iputils-ping iw
 ```
 
-## Build & Quality Checks
+Optional capability grant for non-root live packet capture:
+
+```bash
+sudo setcap cap_net_raw,cap_net_admin=eip ./target/release/netspecter
+```
+
+## Build & Quality Gates
 
 ```bash
 cargo fmt --check
@@ -30,38 +42,69 @@ cargo test
 cargo build --release
 ```
 
-## Phase 1 CLI Usage
+## CLI Reference
 
 ```bash
-# List local interfaces (Ethernet, Wi-Fi, IPv4/IPv6, MAC, OUI)
+# Interfaces & CIDR
 netspecter interfaces
-
-# Inspect CIDR subnet math and scope classification
 netspecter cidr 192.168.1.0/24
 
-# Inspect local routes and default gateways
+# Discovery
+netspecter discovery local
+netspecter discovery subnet 192.168.1.0/24
+netspecter discovery hosts --active-only
 netspecter discovery routes
-
-# Inspect OS ARP / IPv6 Neighbor Discovery cache
 netspecter discovery neighbors
 
-# Discover hosts on all attached non-public local subnets
-netspecter discovery local
+# Port & Service Scanning (Scoped)
+netspecter scan host 192.168.1.1 --profile standard
+netspecter scan subnet 192.168.1.0/28 --profile conservative
+netspecter scan ports 192.168.1.1 --ports 22,80,443,8080 --udp
+netspecter scan services 192.168.1.1
 
-# Discover hosts on a specific authorized CIDR block
-netspecter discovery subnet 192.168.0.0/30
+# Packet Capture & Offline PCAP Analysis
+netspecter capture --list-devices
+netspecter capture -i eth0 -f "tcp port 443 or udp port 53" -c 100 -w lab.pcap
+netspecter analyze pcap lab.pcap --protocol tls --tree
+netspecter analyze packet lab.pcap --id 1 --hex
+netspecter analyze flows lab.pcap --top 10
 
-# Query persisted inventory from SQLite
-netspecter discovery hosts --active-only
+# Real-Time Monitoring
+netspecter monitor live --interval-ms 1000 -n 10
+netspecter monitor bandwidth -i eth0
+netspecter monitor connections --state ESTABLISHED
 
-# Generate a default configuration file
-netspecter config init netspecter.toml
+# Topology
+netspecter topology discover
+netspecter topology show --layer logical
+netspecter topology export --export-format dot -o topology.dot
+
+# Wi-Fi Intelligence
+netspecter wifi access-points --adapters
+netspecter wifi scan --cached
+netspecter wifi channels
+
+# Detection & Reporting
+netspecter alerts --evaluate --min-severity low
+netspecter report --report-format html -o report.html
+netspecter report --report-format markdown -o report.md
+
+# Interactive 12-View TUI
+netspecter tui
 ```
+
+## TUI Keybindings
+
+- `Tab` / `Shift+Tab` or `l` / `h` or `1`–`9`, `0`, `-`, `=`: Switch across all 12 views
+- `j` / `k` or `↓` / `↑`: Navigate table rows
+- `/`: Interactive live search filter (`Enter`/`Esc` to apply)
+- `r`: Manual refresh of live OS telemetry and SQLite inventory
+- `q` or `Ctrl+C`: Exit cleanly
 
 ## Security by Design
 
-- Public targets are blocked by default (`scope.allow_public_targets = false`).
-- Subnet host enumeration is bounded (`scope.max_hosts_per_run = 1024`).
-- Non-responding hosts are classified as `Unknown` rather than assumed powered off.
-- Every discovery action is recorded in the SQLite `audit_logs` table.
-- Full packet payloads are disabled by default (`storage.store_packet_payloads = false`).
+- Public internet targets are disabled by default (`scope.allow_public_targets = false`).
+- Wide `Comprehensive` subnet scans (`> 16` hosts) require explicit `--confirm-comprehensive`.
+- Raw SYN stealth evasion, automatic MITM, deauthentication attacks, and third-party credential harvesting are strictly excluded.
+- Full packet payloads are not stored in SQLite by default (`storage.store_packet_payloads = false`).
+- Every active discovery, scan, capture, and evaluation action is logged to `audit_logs`.

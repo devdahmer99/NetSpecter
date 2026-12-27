@@ -91,6 +91,9 @@ pub enum Commands {
     /// Generate and export intelligence reports (JSON, CSV, Markdown, HTML, DOT).
     Report(ReportArgs),
 
+    /// Launch the interactive 12-view Ratatui terminal interface.
+    Tui,
+
     /// Inspect CIDR subnet math (network, netmask, broadcast, host bounds, scope status).
     Cidr {
         /// CIDR block in `<ip>/<prefix>` notation (e.g., `192.168.1.0/24` or `fd00::/64`).
