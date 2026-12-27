@@ -635,6 +635,7 @@ dependencies = [
  "netspecter-scanner",
  "netspecter-storage",
  "netspecter-topology",
+ "netspecter-wifi",
  "serde",
  "serde_json",
  "tempfile",
@@ -708,6 +709,7 @@ dependencies = [
  "netspecter-flow",
  "netspecter-protocol",
  "netspecter-topology",
+ "netspecter-wifi",
  "rusqlite",
  "serde_json",
  "tempfile",
@@ -722,6 +724,15 @@ dependencies = [
  "netspecter-flow",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "netspecter-wifi"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "netspecter-core",
+ "serde",
 ]
 
 [[package]]

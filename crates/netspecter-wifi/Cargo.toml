@@ -1,0 +1,12 @@
+[package]
+name = "netspecter-wifi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Linux Wi-Fi intelligence, wireless adapter capability detection, channel overlap, and congestion analysis for NetSpecter"
+
+[dependencies]
+chrono.workspace = true
+netspecter-core = { path = "../netspecter-core" }
+serde.workspace = true

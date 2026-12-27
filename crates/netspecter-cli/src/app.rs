@@ -20,11 +20,12 @@ use netspecter_protocol::PacketFilter;
 use netspecter_scanner::{parse_port_spec, ScanOptions, ScannerEngine};
 use netspecter_storage::{AssetUpsertOutcome, StorageEngine};
 use netspecter_topology::{export_dot, export_json, TopologyBuilder};
+use netspecter_wifi::{analyze_channels, discover_wifi_interfaces, scan_wifi_networks};
 use tracing::info;
 
 use crate::cli::{
     AnalyzeCommand, Cli, Commands, ConfigCommand, DiscoveryCommand, MonitorCommand, OutputFormat,
-    ScanCommand, ScanCommonOpts, TopologyCommand, TopologyExportFormat,
+    ScanCommand, ScanCommonOpts, TopologyCommand, TopologyExportFormat, WifiCommand,
 };
 use crate::output;
 
@@ -368,6 +369,46 @@ pub async fn run(cli: Cli) -> Result<()> {
                         print!("{rendered}");
                     }
                     Ok(())
+                }
+            }
+        }
+        Commands::Wifi(wifi_args) => {
+            let storage = StorageEngine::open(&config.storage.database_path)?;
+            match wifi_args.command {
+                WifiCommand::Scan { interface, cached } => {
+                    let aps = scan_wifi_networks(interface.as_deref(), cached, &oui_db)?;
+                    for ap in &aps {
+                        storage.upsert_wifi_ap(ap)?;
+                    }
+                    storage.record_audit_event(&AuditEvent::new(
+                        "wifi.scan",
+                        interface.unwrap_or_else(|| "auto".to_string()),
+                        "ok",
+                        Some(format!("access_points={}", aps.len())),
+                    ))?;
+                    output::render_wifi_aps(&aps, cli.format)
+                }
+                WifiCommand::Channels { interface, cached } => {
+                    let aps = if interface.is_some() {
+                        let scanned = scan_wifi_networks(interface.as_deref(), cached, &oui_db)?;
+                        for ap in &scanned {
+                            storage.upsert_wifi_ap(ap)?;
+                        }
+                        scanned
+                    } else {
+                        storage.list_wifi_aps(&oui_db)?
+                    };
+                    let report = analyze_channels(&aps);
+                    output::render_wifi_channels(&report, cli.format)
+                }
+                WifiCommand::AccessPoints { adapters } => {
+                    if adapters {
+                        let ifaces = discover_wifi_interfaces()?;
+                        output::render_wifi_interfaces(&ifaces, cli.format)
+                    } else {
+                        let aps = storage.list_wifi_aps(&oui_db)?;
+                        output::render_wifi_aps(&aps, cli.format)
+                    }
                 }
             }
         }

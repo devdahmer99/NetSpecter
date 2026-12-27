@@ -82,6 +82,9 @@ pub enum Commands {
     /// Network topology graph discovery, visualization, and DOT/JSON export.
     Topology(TopologyArgs),
 
+    /// Linux Wi-Fi intelligence, channel congestion analysis, and access point inventory.
+    Wifi(WifiArgs),
+
     /// Inspect CIDR subnet math (network, netmask, broadcast, host bounds, scope status).
     Cidr {
         /// CIDR block in `<ip>/<prefix>` notation (e.g., `192.168.1.0/24` or `fd00::/64`).
@@ -90,6 +93,44 @@ pub enum Commands {
 
     /// Configuration utilities.
     Config(ConfigArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct WifiArgs {
+    #[command(subcommand)]
+    pub command: WifiCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum WifiCommand {
+    /// Scan observable Wi-Fi access points (2.4/5/6 GHz) without altering interface state.
+    Scan {
+        /// Wireless interface name (auto-detected if omitted).
+        #[arg(short, long)]
+        interface: Option<String>,
+
+        /// Read cached kernel scan results (`iw scan dump`) instead of triggering a new scan.
+        #[arg(long)]
+        cached: bool,
+    },
+
+    /// Analyze 2.4/5/6 GHz channel overlap and congestion from scanned or persisted APs.
+    Channels {
+        /// Optional wireless interface to scan live before analyzing (uses SQLite cache if omitted).
+        #[arg(short, long)]
+        interface: Option<String>,
+
+        /// Use cached kernel scan results (`iw scan dump`).
+        #[arg(long)]
+        cached: bool,
+    },
+
+    /// List persisted Wi-Fi access points (or wireless adapter capabilities with `--adapters`).
+    AccessPoints {
+        /// Show local wireless adapters and monitor-mode / 6 GHz capabilities instead of APs.
+        #[arg(long)]
+        adapters: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

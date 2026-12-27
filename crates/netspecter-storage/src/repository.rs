@@ -738,6 +738,91 @@ impl StorageEngine {
         Ok(netspecter_topology::TopologyGraph { nodes, edges })
     }
 
+    /// Persists or updates a discovered [`netspecter_wifi::WifiAccessPoint`].
+    pub fn upsert_wifi_ap(&self, ap: &netspecter_wifi::WifiAccessPoint) -> Result<()> {
+        self.conn
+            .execute(
+                r#"
+                INSERT INTO wifi_access_points (
+                    bssid, ssid, channel, frequency_mhz, channel_width_mhz,
+                    rssi_dbm, security, first_seen, last_seen
+                )
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                ON CONFLICT(bssid) DO UPDATE SET
+                    ssid = COALESCE(excluded.ssid, wifi_access_points.ssid),
+                    channel = excluded.channel,
+                    frequency_mhz = excluded.frequency_mhz,
+                    channel_width_mhz = excluded.channel_width_mhz,
+                    rssi_dbm = excluded.rssi_dbm,
+                    security = excluded.security,
+                    last_seen = excluded.last_seen
+                "#,
+                params![
+                    ap.bssid,
+                    ap.ssid,
+                    i64::from(ap.channel),
+                    i64::from(ap.frequency_mhz),
+                    i64::from(ap.channel_width_mhz),
+                    ap.rssi_dbm,
+                    ap.security,
+                    ap.first_seen.to_rfc3339(),
+                    ap.last_seen.to_rfc3339(),
+                ],
+            )
+            .map_err(|e| NetSpecterError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Lists all persisted Wi-Fi access points ordered by signal strength descending.
+    pub fn list_wifi_aps(
+        &self,
+        oui_db: &netspecter_core::OuiDatabase,
+    ) -> Result<Vec<netspecter_wifi::WifiAccessPoint>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT bssid, ssid, channel, frequency_mhz, channel_width_mhz, rssi_dbm, security, first_seen, last_seen
+                 FROM wifi_access_points
+                 ORDER BY rssi_dbm DESC",
+            )
+            .map_err(|e| NetSpecterError::Storage(e.to_string()))?;
+
+        let rows = stmt
+            .query_map([], |row| {
+                let bssid: String = row.get(0)?;
+                let freq: i64 = row.get::<_, Option<i64>>(3)?.unwrap_or(0);
+                let (band, _) = netspecter_wifi::frequency_to_band_and_channel(freq as u32);
+                let first_str: String = row.get(7)?;
+                let last_str: String = row.get(8)?;
+                Ok(netspecter_wifi::WifiAccessPoint {
+                    vendor: oui_db.lookup(&bssid).map(ToString::to_string),
+                    bssid,
+                    ssid: row.get(1)?,
+                    channel: row.get::<_, Option<i64>>(2)?.unwrap_or(0) as u16,
+                    frequency_mhz: freq as u32,
+                    band,
+                    channel_width_mhz: row.get::<_, Option<i64>>(4)?.unwrap_or(20) as u16,
+                    rssi_dbm: row.get(5)?,
+                    security: row
+                        .get::<_, Option<String>>(6)?
+                        .unwrap_or_else(|| "Unknown".to_string()),
+                    first_seen: DateTime::parse_from_rfc3339(&first_str)
+                        .map(|d| d.with_timezone(&Utc))
+                        .unwrap_or_else(|_| Utc::now()),
+                    last_seen: DateTime::parse_from_rfc3339(&last_str)
+                        .map(|d| d.with_timezone(&Utc))
+                        .unwrap_or_else(|_| Utc::now()),
+                })
+            })
+            .map_err(|e| NetSpecterError::Storage(e.to_string()))?;
+
+        let mut aps = Vec::new();
+        for row in rows {
+            aps.push(row.map_err(|e| NetSpecterError::Storage(e.to_string()))?);
+        }
+        Ok(aps)
+    }
+
     fn find_asset_by_ip(&self, ip: &str) -> Result<Option<NetworkAsset>> {
         self.conn
             .query_row(

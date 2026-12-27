@@ -630,6 +630,104 @@ pub fn render_topology(
     Ok(())
 }
 
+/// Prints wireless adapters and monitor-mode / 6 GHz capabilities.
+pub fn render_wifi_interfaces(
+    ifaces: &[netspecter_wifi::WifiInterfaceInfo],
+    format: OutputFormat,
+) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(&ifaces);
+    }
+
+    let mut table = new_table();
+    table.set_header([
+        "Interface",
+        "PHY",
+        "Mode",
+        "MAC Address",
+        "Monitor Mode",
+        "6 GHz",
+    ]);
+    for i in ifaces {
+        table.add_row([
+            i.name.clone(),
+            i.phy.clone().unwrap_or_else(|| "-".to_string()),
+            i.current_mode.clone(),
+            i.mac_address.clone().unwrap_or_else(|| "-".to_string()),
+            if i.supports_monitor_mode { "yes" } else { "no" }.to_string(),
+            if i.supports_6ghz { "yes" } else { "no" }.to_string(),
+        ]);
+    }
+    println!("{table}");
+    Ok(())
+}
+
+/// Prints discovered or persisted Wi-Fi access points.
+pub fn render_wifi_aps(
+    aps: &[netspecter_wifi::WifiAccessPoint],
+    format: OutputFormat,
+) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(&aps);
+    }
+
+    let mut table = new_table();
+    table.set_header([
+        "SSID", "BSSID", "Vendor", "Band", "Ch", "Width", "RSSI", "Security",
+    ]);
+    for ap in aps {
+        table.add_row([
+            ap.ssid.clone().unwrap_or_else(|| "<hidden>".to_string()),
+            ap.bssid.clone(),
+            ap.vendor.clone().unwrap_or_else(|| "-".to_string()),
+            ap.band.to_string(),
+            ap.channel.to_string(),
+            format!("{}MHz", ap.channel_width_mhz),
+            ap.rssi_dbm
+                .map(|r| format!("{r} dBm"))
+                .unwrap_or_else(|| "-".to_string()),
+            ap.security.clone(),
+        ]);
+    }
+    println!("{table}");
+    println!("Access Points: {}", aps.len());
+    Ok(())
+}
+
+/// Prints per-channel overlap and congestion analysis.
+pub fn render_wifi_channels(
+    channels: &[netspecter_wifi::ChannelCongestion],
+    format: OutputFormat,
+) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(&channels);
+    }
+
+    let mut table = new_table();
+    table.set_header([
+        "Band",
+        "Channel",
+        "APs",
+        "Overlapping APs",
+        "Strongest RSSI",
+        "Congestion",
+    ]);
+    for ch in channels {
+        table.add_row([
+            ch.band.to_string(),
+            ch.channel.to_string(),
+            ch.ap_count.to_string(),
+            ch.overlapping_ap_count.to_string(),
+            ch.strongest_rssi_dbm
+                .map(|r| format!("{r} dBm"))
+                .unwrap_or_else(|| "-".to_string()),
+            ch.congestion.to_string(),
+        ]);
+    }
+    println!("{table}");
+    Ok(())
+}
+
 fn new_table() -> Table {
     let mut table = Table::new();
     table
