@@ -1,0 +1,436 @@
+//! Table and JSON output formatters for NetSpecter CLI commands.
+
+use anyhow::Result;
+use comfy_table::{presets::UTF8_FULL_CONDENSED, ContentArrangement, Table};
+use netspecter_core::{CidrDetails, NeighborEntry, NetworkAsset, NetworkInterface, RouteEntry};
+use serde::Serialize;
+
+use crate::cli::OutputFormat;
+
+/// Renders any serializable payload as pretty JSON.
+pub fn print_json<T: Serialize>(value: &T) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(value)?);
+    Ok(())
+}
+
+/// Prints discovered local network interfaces.
+pub fn render_interfaces(interfaces: &[NetworkInterface], format: OutputFormat) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(&interfaces);
+    }
+
+    let mut table = new_table();
+    table.set_header([
+        "Interface",
+        "Kind",
+        "State",
+        "MTU",
+        "MAC Address",
+        "Vendor",
+        "Addresses",
+    ]);
+
+    for iface in interfaces {
+        let addrs = if iface.addresses.is_empty() {
+            "-".to_string()
+        } else {
+            iface
+                .addresses
+                .iter()
+                .map(|a| format!("{}/{}", a.ip, a.prefix_len))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+
+        table.add_row([
+            iface.name.clone(),
+            iface.kind.to_string(),
+            iface.oper_state.clone(),
+            iface
+                .mtu
+                .map(|m| m.to_string())
+                .unwrap_or_else(|| "-".to_string()),
+            iface.mac_address.clone().unwrap_or_else(|| "-".to_string()),
+            iface.vendor.clone().unwrap_or_else(|| "-".to_string()),
+            addrs,
+        ]);
+    }
+
+    println!("{table}");
+    Ok(())
+}
+
+/// Prints local IPv4/IPv6 routes and gateways.
+pub fn render_routes(routes: &[RouteEntry], format: OutputFormat) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(&routes);
+    }
+
+    let mut table = new_table();
+    table.set_header([
+        "Family",
+        "Destination",
+        "Gateway",
+        "Interface",
+        "Metric",
+        "Default",
+    ]);
+
+    for route in routes {
+        table.add_row([
+            route.family.clone(),
+            route.destination.clone(),
+            route
+                .gateway
+                .map(|g| g.to_string())
+                .unwrap_or_else(|| "direct".to_string()),
+            route.interface.clone(),
+            route.metric.to_string(),
+            if route.is_default { "yes" } else { "no" }.to_string(),
+        ]);
+    }
+
+    println!("{table}");
+    Ok(())
+}
+
+/// Prints ARP / IPv6 Neighbor Discovery table entries.
+pub fn render_neighbors(neighbors: &[NeighborEntry], format: OutputFormat) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(&neighbors);
+    }
+
+    let mut table = new_table();
+    table.set_header([
+        "Protocol",
+        "IP Address",
+        "MAC Address",
+        "Vendor",
+        "Interface",
+        "State",
+    ]);
+
+    for n in neighbors {
+        table.add_row([
+            n.protocol.clone(),
+            n.ip_address.to_string(),
+            n.mac_address.clone().unwrap_or_else(|| "-".to_string()),
+            n.vendor.clone().unwrap_or_else(|| "-".to_string()),
+            n.interface.clone(),
+            n.state.to_string(),
+        ]);
+    }
+
+    println!("{table}");
+    Ok(())
+}
+
+/// Prints discovered or persisted network assets.
+pub fn render_assets(assets: &[NetworkAsset], format: OutputFormat) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(&assets);
+    }
+
+    let mut table = new_table();
+    table.set_header([
+        "IP Address",
+        "Status",
+        "MAC Address",
+        "Vendor",
+        "Hostname",
+        "Type",
+        "Segment",
+        "Conf.",
+    ]);
+
+    for asset in assets {
+        table.add_row([
+            asset.ip_address.to_string(),
+            asset.status.to_string(),
+            asset.mac_address.clone().unwrap_or_else(|| "-".to_string()),
+            asset.vendor.clone().unwrap_or_else(|| "-".to_string()),
+            asset.hostname.clone().unwrap_or_else(|| "-".to_string()),
+            asset.device_type.to_string(),
+            asset.network_segment.clone(),
+            format!("{:.2}", asset.confidence_score),
+        ]);
+    }
+
+    println!("{table}");
+    Ok(())
+}
+
+/// Prints CIDR calculation details.
+pub fn render_cidr_details(details: &CidrDetails, format: OutputFormat) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(details);
+    }
+
+    let mut table = new_table();
+    table.set_header(["Field", "Value"]);
+    table.add_row(["CIDR", &details.cidr]);
+    table.add_row(["Family", &details.family]);
+    table.add_row(["Network", &details.network.to_string()]);
+    table.add_row(["Prefix Length", &format!("/{}", details.prefix_len)]);
+    if let Some(mask) = details.netmask {
+        table.add_row(["Netmask", &mask.to_string()]);
+    }
+    if let Some(bcast) = details.broadcast {
+        table.add_row(["Broadcast", &bcast.to_string()]);
+    }
+    table.add_row(["First Host", &details.first_host.to_string()]);
+    table.add_row(["Last Host", &details.last_host.to_string()]);
+    table.add_row(["Usable Hosts", &details.usable_hosts.to_string()]);
+    table.add_row([
+        "Address Scope",
+        if details.is_non_public {
+            "Non-Public (Allowed by default)"
+        } else {
+            "Public (Requires explicit scope config)"
+        },
+    ]);
+
+    println!("{table}");
+    Ok(())
+}
+
+/// Prints a single host's port & service scan report.
+pub fn render_host_scan(
+    report: &netspecter_scanner::HostScanReport,
+    all_states: bool,
+    format: OutputFormat,
+) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(report);
+    }
+
+    let mut table = new_table();
+    table.set_header([
+        "Host",
+        "Port/Proto",
+        "State",
+        "Latency",
+        "Service",
+        "Product / Version",
+        "TLS / Details",
+    ]);
+
+    for entry in &report.results {
+        if !all_states
+            && !matches!(
+                entry.state,
+                netspecter_core::PortState::Open | netspecter_core::PortState::OpenOrFiltered
+            )
+        {
+            continue;
+        }
+
+        let port_proto = format!("{}/{}", entry.port, entry.protocol);
+        let latency = entry
+            .latency_ms
+            .map(|ms| format!("{ms}ms"))
+            .unwrap_or_else(|| "-".to_string());
+
+        let (svc_name, prod_ver, details) = match &entry.service {
+            Some(svc) => {
+                let pv = match (&svc.product, &svc.version) {
+                    (Some(p), Some(v)) => format!("{p} {v}"),
+                    (Some(p), None) => p.clone(),
+                    _ => "-".to_string(),
+                };
+                let det = if let Some(tls) = &svc.tls {
+                    let status = if tls.is_expired { "EXPIRED" } else { "valid" };
+                    format!("{} | {} ({})", tls.tls_version, tls.subject, status)
+                } else if let Some(banner) = &svc.banner {
+                    banner
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .chars()
+                        .take(56)
+                        .collect()
+                } else {
+                    "-".to_string()
+                };
+                (svc.service_name.clone(), pv, det)
+            }
+            None => ("-".to_string(), "-".to_string(), "-".to_string()),
+        };
+
+        table.add_row([
+            report.ip_address.to_string(),
+            port_proto,
+            entry.state.to_string(),
+            latency,
+            svc_name,
+            prod_ver,
+            details,
+        ]);
+    }
+
+    println!("{table}");
+    println!(
+        "Summary: host={} | profile={} | open={} | filtered={} | closed={}",
+        report.ip_address,
+        report.profile,
+        report.open_count,
+        report.filtered_count,
+        report.closed_count
+    );
+    Ok(())
+}
+
+/// Prints an aggregated subnet scan report.
+pub fn render_subnet_scan(
+    report: &netspecter_scanner::SubnetScanReport,
+    all_states: bool,
+    format: OutputFormat,
+) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(report);
+    }
+
+    for host in &report.hosts {
+        if all_states || host.open_count > 0 || host.filtered_count > 0 {
+            render_host_scan(host, all_states, OutputFormat::Table)?;
+        }
+    }
+
+    let total_open: usize = report.hosts.iter().map(|h| h.open_count).sum();
+    println!(
+        "Subnet Summary: cidr={} | profile={} | hosts_scanned={} | total_open_ports={}",
+        report.cidr,
+        report.profile,
+        report.hosts.len(),
+        total_open
+    );
+    Ok(())
+}
+
+/// Prints libpcap capture devices.
+pub fn render_capture_devices(
+    devices: &[netspecter_capture::CaptureDeviceInfo],
+    format: OutputFormat,
+) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(&devices);
+    }
+
+    let mut table = new_table();
+    table.set_header(["Device", "Description", "Addresses"]);
+    for dev in devices {
+        table.add_row([
+            dev.name.clone(),
+            dev.description.clone().unwrap_or_else(|| "-".to_string()),
+            if dev.addresses.is_empty() {
+                "-".to_string()
+            } else {
+                dev.addresses.join(", ")
+            },
+        ]);
+    }
+    println!("{table}");
+    Ok(())
+}
+
+/// Prints a list of decoded packets as a summary table, packet trees, or JSON.
+pub fn render_decoded_packets(
+    packets: &[netspecter_protocol::DecodedPacket],
+    show_tree: bool,
+    format: OutputFormat,
+) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(&packets);
+    }
+
+    if show_tree {
+        for pkt in packets {
+            print!("{}", netspecter_protocol::format_packet_tree(pkt, true));
+        }
+        return Ok(());
+    }
+
+    let mut table = new_table();
+    table.set_header([
+        "#",
+        "Timestamp",
+        "Source",
+        "Destination",
+        "Proto",
+        "Len",
+        "Info",
+    ]);
+
+    for pkt in packets {
+        let src = format_endpoint(pkt.source_ip, pkt.source_port, pkt.source_mac.as_deref());
+        let dst = format_endpoint(
+            pkt.destination_ip,
+            pkt.destination_port,
+            pkt.destination_mac.as_deref(),
+        );
+        let proto = pkt
+            .application_protocol
+            .as_deref()
+            .or(pkt.transport_protocol.as_deref())
+            .or_else(|| pkt.layers.last().map(|l| l.name.as_str()))
+            .unwrap_or("RAW");
+        let info = pkt
+            .layers
+            .last()
+            .map(|l| l.summary.clone())
+            .unwrap_or_else(|| "-".to_string());
+
+        table.add_row([
+            pkt.packet_id.to_string(),
+            pkt.timestamp.format("%H:%M:%S%.3f").to_string(),
+            src,
+            dst,
+            proto.to_string(),
+            pkt.captured_length.to_string(),
+            info,
+        ]);
+    }
+
+    println!("{table}");
+    Ok(())
+}
+
+/// Prints detailed inspection of a single packet (Packet Tree + fields + optional Hex/ASCII dump).
+pub fn render_single_packet(
+    packet: &netspecter_protocol::DecodedPacket,
+    show_hex: bool,
+    format: OutputFormat,
+) -> Result<()> {
+    if format == OutputFormat::Json {
+        return print_json(packet);
+    }
+
+    print!("{}", netspecter_protocol::format_packet_tree(packet, true));
+    if show_hex && !packet.payload_metadata.preview_bytes.is_empty() {
+        println!(
+            "\nPayload Hex/ASCII ({} bytes shown):",
+            packet.payload_metadata.preview_bytes.len()
+        );
+        print!(
+            "{}",
+            netspecter_protocol::format_hex_ascii(&packet.payload_metadata.preview_bytes)
+        );
+    }
+    Ok(())
+}
+
+fn format_endpoint(ip: Option<std::net::IpAddr>, port: Option<u16>, mac: Option<&str>) -> String {
+    match (ip, port) {
+        (Some(addr), Some(p)) => format!("{addr}:{p}"),
+        (Some(addr), None) => addr.to_string(),
+        (None, _) => mac.unwrap_or("-").to_string(),
+    }
+}
+
+fn new_table() -> Table {
+    let mut table = Table::new();
+    table
+        .load_preset(UTF8_FULL_CONDENSED)
+        .set_content_arrangement(ContentArrangement::Dynamic);
+    table
+}

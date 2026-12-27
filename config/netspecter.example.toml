@@ -1,0 +1,31 @@
+# NetSpecter Configuration (Safe Defaults)
+
+[scope]
+# Private/non-public ranges (RFC 1918, RFC 6598, loopback, link-local, IPv6 ULA)
+# are permitted by default for authorized internal lab and infrastructure networks.
+allow_private_by_default = true
+
+# Public internet targets are strictly disabled by default.
+allow_public_targets = false
+
+# Explicitly authorized CIDRs (required if allow_public_targets = true or allow_private_by_default = false).
+allowed_cidrs = []
+
+# CIDRs explicitly excluded from any discovery or probing.
+excluded_cidrs = []
+
+# Maximum number of hosts allowed per subnet discovery run.
+max_hosts_per_run = 1024
+
+[discovery]
+max_concurrency = 32
+probe_timeout_ms = 800
+rate_limit_delay_ms = 5
+resolve_hostnames = true
+# custom_oui_path = "/usr/share/ieee-data/oui.txt"
+
+[storage]
+database_path = "netspecter.db"
+retention_days = 30
+# Full packet payloads are never stored by default.
+store_packet_payloads = false

@@ -1,0 +1,13 @@
+[package]
+name = "netspecter-protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Resilient L2-L7 packet decoding, TLS metadata & JA3 analysis, and packet inspection for NetSpecter"
+
+[dependencies]
+chrono.workspace = true
+md5.workspace = true
+netspecter-core = { path = "../netspecter-core" }
+serde.workspace = true

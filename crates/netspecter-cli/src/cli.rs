@@ -1,0 +1,347 @@
+//! Command-line argument definitions and validation for NetSpecter.
+
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+
+/// Output format for CLI commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum OutputFormat {
+    Table,
+    Json,
+}
+
+/// CLI scan profile selector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ScanProfileArg {
+    Conservative,
+    Standard,
+    Comprehensive,
+}
+
+impl From<ScanProfileArg> for netspecter_core::ScanProfile {
+    fn from(value: ScanProfileArg) -> Self {
+        match value {
+            ScanProfileArg::Conservative => Self::Conservative,
+            ScanProfileArg::Standard => Self::Standard,
+            ScanProfileArg::Comprehensive => Self::Comprehensive,
+        }
+    }
+}
+
+/// NetSpecter — Professional Network Intelligence & Security Monitoring CLI.
+#[derive(Debug, Parser)]
+#[command(
+    name = "netspecter",
+    version,
+    about = "Professional Network Intelligence, Discovery, and Security Monitoring tool",
+    long_about = "NetSpecter discovers, inventories, maps, and monitors authorized internal networks.\n\nSafe by default: public targets are blocked unless explicitly configured in netspecter.toml.",
+    after_help = "EXAMPLES:\n  netspecter interfaces\n  netspecter discovery local\n  netspecter discovery subnet 192.168.1.0/24\n  netspecter discovery hosts --active-only\n  netspecter discovery routes\n  netspecter discovery neighbors\n  netspecter scan host 192.168.1.1 --profile standard\n  netspecter scan ports 192.168.1.1 --ports 22,80,443,8080\n  netspecter scan services 192.168.1.1\n  netspecter scan subnet 192.168.1.0/28 --profile conservative\n  netspecter cidr 10.10.0.0/24"
+)]
+pub struct Cli {
+    /// Path to an external TOML configuration file.
+    #[arg(short, long, global = true, env = "NETSPECTER_CONFIG")]
+    pub config: Option<PathBuf>,
+
+    /// Path to the SQLite inventory database (overrides config).
+    #[arg(long, global = true, env = "NETSPECTER_DB")]
+    pub db: Option<PathBuf>,
+
+    /// Output format (`table` or `json`).
+    #[arg(short, long, global = true, value_enum, default_value_t = OutputFormat::Table)]
+    pub format: OutputFormat,
+
+    /// Enable verbose diagnostic logging to stderr.
+    #[arg(short, long, global = true)]
+    pub verbose: bool,
+
+    #[command(subcommand)]
+    pub command: Commands,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Commands {
+    /// Enumerate local Linux network interfaces (Ethernet, Wi-Fi, IPv4/IPv6, MAC, OUI).
+    Interfaces,
+
+    /// Network discovery operations (local subnets, CIDR probes, routes, neighbors, inventory).
+    Discovery(DiscoveryArgs),
+
+    /// Scoped TCP/UDP port scanning, service fingerprinting, and TLS certificate inspection.
+    Scan(ScanArgs),
+
+    /// Live packet capture via libpcap with BPF filtering and optional PCAP recording.
+    Capture(CaptureArgs),
+
+    /// Offline PCAP/PCAPNG analysis and deep packet inspection.
+    Analyze(AnalyzeArgs),
+
+    /// Inspect CIDR subnet math (network, netmask, broadcast, host bounds, scope status).
+    Cidr {
+        /// CIDR block in `<ip>/<prefix>` notation (e.g., `192.168.1.0/24` or `fd00::/64`).
+        cidr: String,
+    },
+
+    /// Configuration utilities.
+    Config(ConfigArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct CaptureArgs {
+    /// List available libpcap capture devices and exit.
+    #[arg(long)]
+    pub list_devices: bool,
+
+    /// Network interface to capture on (defaults to system default device).
+    #[arg(short, long)]
+    pub interface: Option<String>,
+
+    /// BPF capture filter expression (e.g., `tcp port 443 or udp port 53`).
+    #[arg(short = 'f', long)]
+    pub filter: Option<String>,
+
+    /// Maximum number of packets to capture before stopping.
+    #[arg(short = 'c', long, default_value_t = 50)]
+    pub count: u64,
+
+    /// Maximum capture duration in seconds.
+    #[arg(short = 'd', long)]
+    pub duration: Option<u64>,
+
+    /// Enable promiscuous mode on the interface.
+    #[arg(long)]
+    pub promisc: bool,
+
+    /// Optional `.pcap` output file path to record captured packets.
+    #[arg(short = 'w', long)]
+    pub out: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct AnalyzeArgs {
+    #[command(subcommand)]
+    pub command: AnalyzeCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AnalyzeCommand {
+    /// Decode and summarize packets from a `.pcap` or `.pcapng` file.
+    Pcap {
+        /// Path to the `.pcap` or `.pcapng` file.
+        file: PathBuf,
+
+        /// Optional BPF filter applied during replay.
+        #[arg(short = 'f', long)]
+        filter: Option<String>,
+
+        /// Filter by source or destination IP address.
+        #[arg(long)]
+        ip: Option<String>,
+
+        /// Filter by source or destination port.
+        #[arg(long)]
+        port: Option<u16>,
+
+        /// Filter by protocol name (e.g., `dns`, `tls`, `http`, `tcp`, `arp`).
+        #[arg(long)]
+        protocol: Option<String>,
+
+        /// Filter by TCP flag (e.g., `SYN`, `RST`).
+        #[arg(long)]
+        tcp_flag: Option<String>,
+
+        /// Maximum number of matching packets to display.
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+
+        /// Render full Packet Tree for each displayed packet.
+        #[arg(long)]
+        tree: bool,
+    },
+
+    /// Inspect a single packet from a PCAP/PCAPNG file with full layer tree, fields, and hex/ASCII dump.
+    Packet {
+        /// Path to the `.pcap` or `.pcapng` file.
+        file: PathBuf,
+
+        /// 1-based packet ID inside the capture file.
+        #[arg(long, default_value_t = 1)]
+        id: u64,
+
+        /// Show hexadecimal + ASCII payload dump.
+        #[arg(long)]
+        hex: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct ScanArgs {
+    #[command(subcommand)]
+    pub command: ScanCommand,
+}
+
+/// Shared scan tuning flags.
+#[derive(Debug, Args, Clone)]
+pub struct ScanCommonOpts {
+    /// Scan intensity profile (`conservative`, `standard`, `comprehensive`).
+    #[arg(long, value_enum, default_value_t = ScanProfileArg::Standard)]
+    pub profile: ScanProfileArg,
+
+    /// Custom TCP port specification (e.g., `22,80,443,8000-8010`). Overrides profile TCP ports.
+    #[arg(short, long)]
+    pub ports: Option<String>,
+
+    /// Include UDP discovery probes in addition to TCP Connect.
+    #[arg(long)]
+    pub udp: bool,
+
+    /// Per-probe timeout in milliseconds (overrides profile default).
+    #[arg(long)]
+    pub timeout_ms: Option<u64>,
+
+    /// Maximum concurrent probes (overrides profile default).
+    #[arg(long)]
+    pub concurrency: Option<usize>,
+
+    /// Display all port states (including Closed/Filtered) in table output.
+    #[arg(long)]
+    pub all_states: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ScanCommand {
+    /// Scan a single authorized host (ports + non-intrusive service & TLS inspection).
+    Host {
+        /// Target IPv4 or IPv6 address.
+        ip: String,
+
+        #[command(flatten)]
+        opts: ScanCommonOpts,
+    },
+
+    /// Scan all usable hosts in an authorized CIDR subnet.
+    Subnet {
+        /// Target CIDR block (e.g., `192.168.1.0/28`).
+        cidr: String,
+
+        /// Required when running `--profile comprehensive` on subnets larger than 16 hosts.
+        #[arg(long)]
+        confirm_comprehensive: bool,
+
+        #[command(flatten)]
+        opts: ScanCommonOpts,
+    },
+
+    /// Perform fast port state detection on a target host without service fingerprinting.
+    Ports {
+        /// Target IPv4 or IPv6 address.
+        ip: String,
+
+        #[command(flatten)]
+        opts: ScanCommonOpts,
+    },
+
+    /// Scan open ports and perform non-intrusive service banner, version, and TLS inspection.
+    Services {
+        /// Target IPv4 or IPv6 address.
+        ip: String,
+
+        #[command(flatten)]
+        opts: ScanCommonOpts,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct DiscoveryArgs {
+    #[command(subcommand)]
+    pub command: DiscoveryCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DiscoveryCommand {
+    /// Discover active hosts across all attached non-public local subnets.
+    Local {
+        /// Only display hosts confirmed active (still persists full inventory).
+        #[arg(long)]
+        active_only: bool,
+    },
+
+    /// Perform scope-validated host discovery on a specific CIDR block.
+    Subnet {
+        /// Target CIDR block (e.g., `192.168.1.0/24`).
+        cidr: String,
+
+        /// Only display hosts confirmed active (still persists full inventory).
+        #[arg(long)]
+        active_only: bool,
+    },
+
+    /// List discovered hosts stored in the SQLite inventory.
+    Hosts {
+        /// Filter inventory by network segment CIDR.
+        #[arg(long)]
+        segment: Option<String>,
+
+        /// Show only hosts with `Active` status.
+        #[arg(long)]
+        active_only: bool,
+    },
+
+    /// Inspect local IPv4 and IPv6 routing tables and gateways.
+    Routes,
+
+    /// Inspect the OS ARP and IPv6 Neighbor Discovery tables.
+    Neighbors,
+}
+
+#[derive(Debug, Args)]
+pub struct ConfigArgs {
+    #[command(subcommand)]
+    pub command: ConfigCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConfigCommand {
+    /// Write a default `netspecter.toml` configuration file.
+    Init {
+        /// Destination file path.
+        #[arg(default_value = "netspecter.toml")]
+        output: PathBuf,
+
+        /// Overwrite existing file if present.
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_phase1_cli_commands() {
+        let cli = Cli::try_parse_from(["netspecter", "interfaces"]).unwrap();
+        assert!(matches!(cli.command, Commands::Interfaces));
+
+        let cli = Cli::try_parse_from([
+            "netspecter",
+            "--format",
+            "json",
+            "discovery",
+            "subnet",
+            "192.168.1.0/24",
+            "--active-only",
+        ])
+        .unwrap();
+        assert_eq!(cli.format, OutputFormat::Json);
+        assert!(matches!(
+            cli.command,
+            Commands::Discovery(DiscoveryArgs {
+                command: DiscoveryCommand::Subnet {
+                    active_only: true,
+                    ..
+                }
+            })
+        ));
+    }
+}

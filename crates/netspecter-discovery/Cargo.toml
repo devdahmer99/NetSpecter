@@ -1,0 +1,15 @@
+[package]
+name = "netspecter-discovery"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Linux network interface, route, neighbor, and host discovery engine for NetSpecter"
+
+[dependencies]
+chrono.workspace = true
+libc.workspace = true
+netspecter-core = { path = "../netspecter-core" }
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true

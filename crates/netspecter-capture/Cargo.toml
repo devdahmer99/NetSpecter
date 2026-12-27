@@ -1,0 +1,19 @@
+[package]
+name = "netspecter-capture"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "libpcap live capture, PCAP/PCAPNG replay, BPF filtering, and async capture pipeline for NetSpecter"
+
+[dependencies]
+chrono.workspace = true
+libc.workspace = true
+netspecter-core = { path = "../netspecter-core" }
+netspecter-protocol = { path = "../netspecter-protocol" }
+pcap.workspace = true
+serde.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

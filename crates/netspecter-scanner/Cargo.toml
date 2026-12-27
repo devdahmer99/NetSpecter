@@ -1,0 +1,15 @@
+[package]
+name = "netspecter-scanner"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Scope-enforced TCP/UDP port scanner, non-intrusive service fingerprinting, and TLS certificate inspector for NetSpecter"
+
+[dependencies]
+chrono.workspace = true
+netspecter-core = { path = "../netspecter-core" }
+serde.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+x509-parser.workspace = true
